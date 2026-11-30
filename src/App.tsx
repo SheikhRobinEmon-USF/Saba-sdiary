@@ -13,7 +13,6 @@ import Quill, { type QuillHandle } from './components/Quill';
 import type { InkpotHandle } from './components/Inkpot';
 import Toolbar from './components/Toolbar';
 import CatsLayer, { type CatsLayerHandle } from './components/CatsLayer';
-import WriterArm, { type WriterArmHandle } from './components/WriterArm';
 import Modal from './components/Modal';
 import Dedication from './components/Dedication';
 import PrintSheet from './components/PrintSheet';
@@ -47,7 +46,6 @@ export default function App() {
   const inkpotRef = useRef<InkpotHandle>(null);
   const lastPose = useRef<QuillPose | null>(null);
   const catsRef = useRef<CatsLayerHandle>(null);
-  const armRef = useRef<WriterArmHandle>(null);
   const quillClient = useRef<{ x: number; y: number; active: boolean } | null>(null);
   const lastTyped = useRef(-1e9);
 
@@ -325,7 +323,6 @@ export default function App() {
             onTextChange={(text) => {
               lastTyped.current = performance.now();
               store.update({ text });
-              catsRef.current?.wrote();
             }}
             onBlur={store.flush}
             instant={instant}
@@ -359,7 +356,6 @@ export default function App() {
           <CatsLayer
             ref={catsRef}
             onStamp={() => editorRef.current?.stampPaw() ?? false}
-            onWriterHold={(held) => armRef.current?.setHeld(held)}
             reducedMotion={reduced}
             mood={prefs.cats === 'calm' ? 'calm' : 'lively'}
             meows={() => sound.ambientOn}
@@ -371,14 +367,6 @@ export default function App() {
 
         <div className="quill-layer" aria-hidden="true">
           <Quill ref={quillRef} scale={quillScale} />
-          {prefs.cats !== 'hidden' && journalConfig.writerCat !== null && (
-            <WriterArm
-              ref={armRef}
-              coat={journalConfig.cats[journalConfig.writerCat].coat}
-              shoulder={() => catsRef.current?.writerShoulder() ?? null}
-              grip={() => quillRef.current?.grip() ?? null}
-            />
-          )}
         </div>
       </div>
 

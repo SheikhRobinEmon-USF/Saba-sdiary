@@ -381,7 +381,6 @@ test.describe('scene, sound, motion and accessibility', () => {
     await page.keyboard.type('and I watched the rain fall over the garden. The evening was long and gentle and quiet.', { delay: 4 });
     await settle(page);
     // ask a cat to come and read now rather than waiting for the pause
-    // (cat 0 is busy holding the quill, so ask her friend)
     await page.evaluate(() => (window as unknown as { __cats: { perform(i: number, n: string): void } }).__cats.perform(1, 'read'));
     await expect(page.locator('.page-stamp')).toHaveCount(1, { timeout: 30000 });
     // the stamp is decoration only: the text is untouched and it fades once writing resumes
@@ -411,37 +410,6 @@ test.describe('scene, sound, motion and accessibility', () => {
       return sc.bottom < tb.top - 40;
     });
     expect(ok).toBe(true);
-  });
-
-  test('the writer cat picks up the quill to write, and rubs out what is deleted', async ({ page }) => {
-    await openDiary(page);
-    type Info = { action: string; posture: string }[];
-    const info = () => page.evaluate(() => (window as unknown as { __cats: { info(): Info } }).__cats.info());
-    await editor(page).click();
-    await page.keyboard.type('The tabby writes this for me', { delay: 35 });
-    await expect.poll(async () => (await info())[0].action, { timeout: 4000 }).toMatch(/quill|writing|line/);
-    await expect.poll(() => page.locator('.writer-arm').evaluate((e) => (e as SVGElement).style.opacity), { timeout: 3000 }).toBe('1');
-    // her foreleg reaches from her shoulder to the barrel of the quill
-    const reach = await page.evaluate(() => {
-      const paw = document.querySelector('.writer-paw')!.getBoundingClientRect();
-      const nib = new DOMMatrix(getComputedStyle(document.querySelector('.quill-body')!).transform);
-      return Math.hypot(paw.left + paw.width / 2 - nib.e, paw.top + paw.height / 2 - nib.f);
-    });
-    expect(reach).toBeLessThan(80);
-    await settle(page);
-    // erasing: the deleted ink smudges away while the text itself is already exact
-    const states = new Set<string>();
-    await page.exposeFunction('__noteQuill', (s: string) => states.add(s));
-    await page.evaluate(() => {
-      const svg = document.querySelector('.ink-layer')!;
-      new MutationObserver(() => (window as unknown as { __noteQuill(s: string): void }).__noteQuill(svg.getAttribute('data-quill') ?? '')).observe(svg, { attributes: true });
-    });
-    for (let i = 0; i < 7; i++) await page.keyboard.press('Backspace');
-    await expect(editor(page)).toHaveValue('The tabby writes this');
-    expect(await page.locator('.ink-layer .erasing').count()).toBeGreaterThan(0);
-    await expect.poll(() => states.has('erasing'), { timeout: 2000 }).toBe(true);
-    await expect(page.locator('.ink-layer .erasing')).toHaveCount(0, { timeout: 3000 });
-    await expectInkMatchesText(page);
   });
 
   test('the ginger rascal knocks the yarn off the desk (and it comes back)', async ({ page }) => {

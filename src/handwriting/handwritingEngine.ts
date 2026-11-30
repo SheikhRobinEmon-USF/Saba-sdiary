@@ -18,7 +18,7 @@ import { diffText, type TextEdit } from './textDiff';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export type EditKind = 'type' | 'paste' | 'instant' | 'provisional';
-export type QuillState = 'resting' | 'travel' | 'writing' | 'lift' | 'dipping' | 'reconcile' | 'erasing';
+export type QuillState = 'resting' | 'travel' | 'writing' | 'lift' | 'dipping' | 'reconcile';
 
 export interface QuillPose {
   /** Nib tip in editor-content coordinates (px). */
@@ -101,10 +101,6 @@ export class HandwritingEngine {
   private task: Task | null = null;
   private defs: SVGDefsElement;
   private inkGroup: SVGGElement;
-  private eraseGroup: SVGGElement;
-  /** where ink was just removed, gathered during one edit */
-  private erased: { x0: number; x1: number; y: number } | null = null;
-  private eraseFx: { x0: number; x1: number; y: number; t: number; from: { x: number; y: number; lift: number } } | null = null;
   private definedGlyphs = new Set<string>();
   private fontSize = 40;
   private raf = 0;
@@ -129,9 +125,7 @@ export class HandwritingEngine {
     this.defs = document.createElementNS(SVG_NS, 'defs');
     this.inkGroup = document.createElementNS(SVG_NS, 'g');
     this.inkGroup.setAttribute('class', 'ink-glyphs');
-    this.eraseGroup = document.createElementNS(SVG_NS, 'g');
-    this.eraseGroup.setAttribute('class', 'ink-erasing');
-    svg.append(this.defs, this.inkGroup, this.eraseGroup);
+    svg.append(this.defs, this.inkGroup);
     opts.fallbackLayer.replaceChildren();
     this.ensureMirrorText();
   }
@@ -187,16 +181,6 @@ export class HandwritingEngine {
     this.placeAll(created);
     this.scheduleNew(created, kind);
     if (this.task && this.task.unit.dead) this.task = null;
-    if (this.erased) {
-      // rub the quill over the spot where ink was removed
-      if (!this.instant && !this.task && !this.queue.length) {
-        this.dip = null;
-        this.glide = null;
-        this.eraseFx = { ...this.erased, t: 0, from: { x: this.pose.x, y: this.pose.y, lift: this.pose.lift } };
-        this.pose.placed = true;
-      }
-      this.erased = null;
-    }
     this.kick();
   }
 
@@ -233,7 +217,6 @@ export class HandwritingEngine {
     for (const u of this.queue) if (!u.dead) this.finishUnit(u, false);
     this.queue = [];
     if (this.dip) this.abortDip();
-    this.eraseFx = null;
     this.glide = null;
     if (this.pose.state !== 'resting') this.setState('resting');
     this.emit();
@@ -328,7 +311,7 @@ export class HandwritingEngine {
         if (u.kind === 'fallback' && u.node.textContent !== u.text) problems.push(`wrong fallback at ${u.start}`);
       } else if (u.node) problems.push(`blank with ink at ${u.start}`);
     }
-    const domNodes = this.inkGroup.childElementCount + this.opts.fallbackLayer.querySelectorAll(':scope > :not(.erasing)').length;
+    const domNodes = this.inkGroup.childElementCount + this.opts.fallbackLayer.childElementCount;
     if (domNodes !== nodes) problems.push(`stray ink nodes: dom ${domNodes} vs ${nodes}`);
     const before = this.units.map((u) => [u.x, u.y]);
     this.measureRange(0, this.units.length);
@@ -399,8 +382,7 @@ export class HandwritingEngine {
     const removed = this.units.slice(lo + a, hi - b);
     for (const u of removed) {
       u.dead = true;
-      if (kind === 'provisional' || this.instant || !u.node || u.state === 'provisional') this.removeNode(u);
-      else this.eraseNode(u);
+      this.removeNode(u);
     }
     if (removed.length) this.queue = this.queue.filter((u) => !u.dead);
 
@@ -604,24 +586,6 @@ export class HandwritingEngine {
     this.wetTimers.push(t);
   }
 
-  /**
-   * Deleted ink is not simply removed: it smudges and fades away where it was
-   * (the text itself is already gone from the editor), and the quill rubs
-   * over the spot.
-   */
-  private eraseNode(u: Unit): void {
-    const node = u.node!;
-    u.node = null;
-    const w = u.kind === 'ink' && u.glyph ? u.glyph.w * this.k : u.w;
-    const y = u.kind === 'ink' ? u.y : u.y + u.h * 0.75;
-    this.erased = this.erased
-      ? { x0: Math.min(this.erased.x0, u.x), x1: Math.max(this.erased.x1, u.x + w), y }
-      : { x0: u.x, x1: u.x + w, y };
-    node.classList.add('erasing');
-    if (node instanceof SVGElement && node.parentNode === this.inkGroup) this.eraseGroup.append(node);
-    window.setTimeout(() => node.remove(), 700);
-  }
-
   private removeNode(u: Unit): void {
     if (u.node) {
       u.node.remove();
@@ -717,7 +681,7 @@ export class HandwritingEngine {
     // ease the tilt towards the stroke tangent (no jitter)
     this.pose.tilt += (this.targetTilt - this.pose.tilt) * 0.12;
     this.emit();
-    if (this.task || this.queue.length || this.dip || this.glide || this.eraseFx || Math.abs(this.targetTilt - this.pose.tilt) > 0.05) {
+    if (this.task || this.queue.length || this.dip || this.glide || Math.abs(this.targetTilt - this.pose.tilt) > 0.05) {
       this.kick();
     } else if (this.pose.state !== 'resting') {
       this.setState('resting');
@@ -732,11 +696,7 @@ export class HandwritingEngine {
       this.startNext();
       if (!this.task) return 0;
     }
-    if (this.task) {
-      this.eraseFx = null;
-      return this.stepTask(dt);
-    }
-    if (this.eraseFx) return this.stepErase(dt);
+    if (this.task) return this.stepTask(dt);
     if (this.dip) return this.stepDip(dt);
     if (this.glide) {
       const g = this.glide;
@@ -749,34 +709,6 @@ export class HandwritingEngine {
       return dt;
     }
     return 0;
-  }
-
-  /** Travel to the erased words, then scrub back and forth over them. */
-  private stepErase(dt: number): number {
-    const f = this.eraseFx!;
-    f.t += dt;
-    const travel = 140;
-    const scrub = 520;
-    const mid = { x: (f.x0 + f.x1) / 2, y: f.y - this.fontSize * 0.12 };
-    const half = Math.max(this.fontSize * 0.25, (f.x1 - f.x0) / 2);
-    if (f.t < travel) {
-      const e = easeInOut(f.t / travel);
-      this.pose.x = lerp(f.from.x, mid.x + half, e);
-      this.pose.y = lerp(f.from.y, mid.y, e);
-      this.pose.lift = lerp(f.from.lift, 0.2, e);
-      this.setState('erasing');
-    } else if (f.t < travel + scrub) {
-      const u = (f.t - travel) / scrub;
-      this.pose.x = mid.x + Math.cos(u * Math.PI * 6) * half;
-      this.pose.y = mid.y + Math.sin(u * Math.PI * 12) * this.fontSize * 0.05;
-      this.pose.lift = 0.15;
-      this.targetTilt = Math.sin(u * Math.PI * 6) * 6;
-    } else {
-      this.eraseFx = null;
-      this.glide = { from: { x: this.pose.x, y: this.pose.y, lift: this.pose.lift }, to: { x: this.pose.x + 6, y: this.pose.y - 4, lift: 1 }, t: 0, dur: 180 };
-      this.setState('lift');
-    }
-    return dt;
   }
 
   private startNext(): void {

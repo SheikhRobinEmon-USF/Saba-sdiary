@@ -42,8 +42,6 @@ export const journalConfig = {
     { coat: 'tuxedo', label: 'The little tuxedo cat with the bell', persona: 'sweet' },
     { coat: 'ginger', label: 'The fluffy ginger rascal with the heart charm', persona: 'rascal' },
   ] as { coat: 'tabby' | 'tuxedo' | 'ginger'; label: string; persona: 'gentle' | 'sweet' | 'rascal' }[],
-  /** Which cat (index in `cats`) picks up the quill and writes when you type; null for none. */
-  writerCat: 0 as number | null,
   /** LocalStorage document key (versioned). */
   storageKey: 'the-scribe:v1',
   /** File name stem for exports. */

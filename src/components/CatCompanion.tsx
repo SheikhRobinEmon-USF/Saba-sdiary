@@ -3,7 +3,7 @@ import { applyPose, type Pose, type RigParts } from '../cats/catRig';
 
 export type Coat = 'tabby' | 'tuxedo' | 'ginger';
 
-export const COATS = {
+const COATS = {
   tabby: {
     fur: '#f1e2c8', shade: '#d6bb92', deep: '#b8986c', line: '#4d342a', stripe: '#9a7556', paw: '#f6ebd7', chest: '#fbf3e4', muzzle: '#fbf4e8',
     ribbon: '#d49aa8', ribbonDark: '#8a4f60', ribbonLight: '#f2cfd7', irisIn: '#f3d28a', irisOut: '#b98a3c', innerEar: '#f0c9d1', nose: '#cf8d9c',
@@ -25,8 +25,6 @@ export interface CatHandle {
   apply(p: Pose): void;
   svg(): SVGSVGElement | null;
   headElement(): SVGGElement | null;
-  /** a point at the near front shoulder (where the writing arm attaches) */
-  shoulderElement(): SVGElement | null;
 }
 
 interface Props {
@@ -100,7 +98,6 @@ const CatCompanion = forwardRef<CatHandle, Props>(function CatCompanion({ coat, 
     },
     svg: () => svgRef.current,
     headElement: () => (r.current.head as SVGGElement | undefined) ?? null,
-    shoulderElement: () => (r.current.shoulder as SVGElement | undefined) ?? null,
   }));
 
   const S = { stroke: c.line, strokeWidth: 1.5, strokeLinejoin: 'round' as const, strokeLinecap: 'round' as const };
@@ -126,8 +123,7 @@ const CatCompanion = forwardRef<CatHandle, Props>(function CatCompanion({ coat, 
   );
 
   const frontLeg = (k: 'fn' | 'ff', far: boolean): ReactNode => (
-    <g ref={set(`${k}Top`)} className={`leg-${k}`}>
-      {k === 'fn' && <circle ref={set('shoulder')} r=".1" fill="none" />}
+    <g ref={set(`${k}Top`)}>
       <g ref={set(`${k}Upper`)}>
         <path d="M-7 -7 L7 -7 L6.4 16.5 L-6.4 16.5 Z" fill={legFill(far, false, true)} />
         <path d="M-7 -2 C-7.4 6 -6.8 12 -6.4 16.5 M7 -2 C7.2 6 6.8 12 6.4 16.5" fill="none" {...S} />

@@ -13,16 +13,10 @@ interface Props {
   onSound(kind: 'purr' | 'chirp' | 'meow' | 'chatter', cat: number): void;
   /** press a paw print beside the latest words; false if there is nothing to sign */
   onStamp(): boolean;
-  /** the writer cat takes hold of the quill / lets it go */
-  onWriterHold(held: boolean): void;
 }
 
 export interface CatsLayerHandle {
   react(ev: WritingEvent): void;
-  /** the text changed (typed, pasted or erased): the writer cat takes up the quill */
-  wrote(): void;
-  /** the writer cat's shoulder in client px, with her drawing scale */
-  writerShoulder(): { x: number; y: number; scale: number } | null;
 }
 
 const FEET_X = 110;
@@ -38,7 +32,7 @@ type ToyName = 'house' | 'boxBack' | 'boxFront' | 'bowl' | 'yarn' | 'aquarium';
  * edge of the desk. Only painted shapes take pointer input, so the paper
  * stays fully writable; while someone types, the cats keep still.
  */
-const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reducedMotion, mood, meows, lastTyped, quill, onSound, onStamp, onWriterHold }, ref) {
+const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reducedMotion, mood, meows, lastTyped, quill, onSound, onStamp }, ref) {
   const layerRef = useRef<HTMLDivElement>(null);
   const printsRef = useRef<HTMLDivElement>(null);
   const cats = journalConfig.cats;
@@ -63,26 +57,10 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
   const [boxCat, setBoxCat] = useState<number | null>(null);
   const yarnDropRef = useRef<HTMLDivElement>(null);
   const [food, setFood] = useState(1);
-  const propsRef = useRef({ lastTyped, quill, onSound, mood, meows, onStamp, onWriterHold });
-  propsRef.current = { lastTyped, quill, onSound, mood, meows, onStamp, onWriterHold };
+  const propsRef = useRef({ lastTyped, quill, onSound, mood, meows, onStamp });
+  propsRef.current = { lastTyped, quill, onSound, mood, meows, onStamp };
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      react: (ev) => director.current?.react(ev),
-      wrote: () => director.current?.writeActivity(),
-      writerShoulder: () => {
-        const i = journalConfig.writerCat;
-        if (i === null || reducedMotion) return null;
-        const el = catRefs.current[i]?.shoulderElement();
-        const wrap = wrapRefs.current[i];
-        if (!el || !wrap || wrap.classList.contains('is-hidden')) return null;
-        const r = el.getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2, scale: lane.current.scale };
-      },
-    }),
-    [reducedMotion],
-  );
+  useImperativeHandle(ref, () => ({ react: (ev) => director.current?.react(ev) }), []);
 
   useEffect(() => {
     const layer = layerRef.current!;
@@ -203,9 +181,6 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
       setHidden: (hidden) => {
         wrapRefs.current[i]?.classList.toggle('is-hidden', hidden);
       },
-      setWriting: (writing) => {
-        wrapRefs.current[i]?.classList.toggle('is-writing', writing);
-      },
       headPoint: () => {
         const head = catRefs.current[i]?.headElement();
         if (!head) return null;
@@ -276,9 +251,6 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
       meows: () => propsRef.current.meows(),
       stamp: () => propsRef.current.onStamp(),
       name: journalConfig.recipientName,
-      writer: journalConfig.writerCat,
-      writerHold: (held) => propsRef.current.onWriterHold(held),
-      layerLeft: () => layer.getBoundingClientRect().left,
       mood: () => propsRef.current.mood,
       heart: (x, y) => {
         const L = layer.getBoundingClientRect();
@@ -316,7 +288,6 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
       d.stop();
       director.current = null;
       setZone(0);
-      propsRef.current.onWriterHold(false);
     };
     // the director is created once; preference changes are read through propsRef
     // eslint-disable-next-line react-hooks/exhaustive-deps
