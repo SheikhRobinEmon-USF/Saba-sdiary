@@ -13,16 +13,22 @@ interface Props {
   onSound(kind: 'purr' | 'chirp' | 'meow' | 'chatter', cat: number): void;
   /** press a paw print beside the latest words; false if there is nothing to sign */
   onStamp(): boolean;
+  /** the writer cat takes hold of the quill / lets it go */
+  onWriterHold(held: boolean): void;
 }
 
 export interface CatsLayerHandle {
   react(ev: WritingEvent): void;
+  /** the text changed (typed, pasted or erased): the writer cat takes up the quill */
+  wrote(): void;
+  /** the writer cat's shoulder in client px, with her drawing scale */
+  writerShoulder(): { x: number; y: number; scale: number } | null;
 }
 
 const FEET_X = 110;
 const FEET_Y = 140;
-/** toys are drawn relative to the cats' original size */
-const TOY = 0.82 * 1.25;
+/** toys keep the same proportion to the cats, whatever size the cats are drawn */
+const TOY = 0.82;
 
 type ToyName = 'house' | 'boxBack' | 'boxFront' | 'bowl' | 'yarn' | 'aquarium';
 
@@ -32,11 +38,12 @@ type ToyName = 'house' | 'boxBack' | 'boxFront' | 'bowl' | 'yarn' | 'aquarium';
  * edge of the desk. Only painted shapes take pointer input, so the paper
  * stays fully writable; while someone types, the cats keep still.
  */
-const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reducedMotion, mood, meows, lastTyped, quill, onSound, onStamp }, ref) {
+const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reducedMotion, mood, meows, lastTyped, quill, onSound, onStamp, onWriterHold }, ref) {
   const layerRef = useRef<HTMLDivElement>(null);
   const printsRef = useRef<HTMLDivElement>(null);
-  const wrapRefs = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
-  const catRefs = [useRef<CatHandle>(null), useRef<CatHandle>(null)];
+  const cats = journalConfig.cats;
+  const wrapRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const catRefs = useRef<(CatHandle | null)[]>([]);
   const toyRefs = {
     house: useRef<HTMLButtonElement>(null),
     boxBack: useRef<HTMLDivElement>(null),
@@ -50,15 +57,32 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
   const [feeds, setFeeds] = useState(0);
   const yarnBallRef = useRef<HTMLDivElement>(null);
   const director = useRef<CatDirector | null>(null);
-  const lane = useRef<Lane>({ y: 0, min: 0, max: 0, homes: [0, 0], scale: 1, house: null, box: null, bowl: null, aquarium: null, aquariumHalf: 0, yarnHome: 0, pageMid: 0 });
+  const lane = useRef<Lane>({ y: 0, min: 0, max: 0, homes: cats.map(() => 0), scale: 1, house: null, box: null, bowl: null, aquarium: null, aquariumHalf: 0, yarnHome: 0, pageMid: 0 });
   const [hearts, setHearts] = useState<{ id: number; x: number; y: number }[]>([]);
   const [houseCat, setHouseCat] = useState<number | null>(null);
+  const [boxCat, setBoxCat] = useState<number | null>(null);
+  const yarnDropRef = useRef<HTMLDivElement>(null);
   const [food, setFood] = useState(1);
-  const propsRef = useRef({ lastTyped, quill, onSound, mood, meows, onStamp });
-  propsRef.current = { lastTyped, quill, onSound, mood, meows, onStamp };
+  const propsRef = useRef({ lastTyped, quill, onSound, mood, meows, onStamp, onWriterHold });
+  propsRef.current = { lastTyped, quill, onSound, mood, meows, onStamp, onWriterHold };
 
-  useImperativeHandle(ref, () => ({ react: (ev) => director.current?.react(ev) }), []);
-  const cats = journalConfig.cats;
+  useImperativeHandle(
+    ref,
+    () => ({
+      react: (ev) => director.current?.react(ev),
+      wrote: () => director.current?.writeActivity(),
+      writerShoulder: () => {
+        const i = journalConfig.writerCat;
+        if (i === null || reducedMotion) return null;
+        const el = catRefs.current[i]?.shoulderElement();
+        const wrap = wrapRefs.current[i];
+        if (!el || !wrap || wrap.classList.contains('is-hidden')) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, scale: lane.current.scale };
+      },
+    }),
+    [reducedMotion],
+  );
 
   useEffect(() => {
     const layer = layerRef.current!;
@@ -76,6 +100,9 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
       el.style.transform = `translate3d(${(x - (size.w * s) / 2).toFixed(1)}px, ${(lane.current.y - size.h * s + 2 * s).toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
     };
 
+    // resting spots shared out evenly between the toys
+    const spread = (a: number, b: number, from: number, to: number) =>
+      cats.map((_, i) => a + (b - a) * (cats.length === 1 ? 0.5 : from + ((to - from) * i) / (cats.length - 1)));
     const setZone = (px: number) => document.documentElement.style.setProperty('--cat-zone', `${Math.round(px)}px`);
     const measure = () => {
       const L = layer.getBoundingClientRect();
@@ -93,7 +120,7 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
       if (L.width < 900) {
         const base = Math.max(0.5, Math.min(0.68, L.width / 640));
         const scale = base * size;
-        const t = base * TOY;
+        const t = scale * TOY;
         toyScale.current = t;
         const left = sl + 4;
         const right = sr - 6;
@@ -111,7 +138,7 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
           scale,
           min: left + 64 * scale,
           max: right - 64 * scale,
-          homes: [Math.max(left + 64 * scale, midL + (midR - midL) * 0.18), Math.min(right - 64 * scale, midL + (midR - midL) * 0.8)],
+          homes: spread(left + 64 * scale, right - 64 * scale, 0.08, 0.92),
           house,
           box,
           bowl,
@@ -123,7 +150,7 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
       } else {
         const base = Math.max(0.78, Math.min(1.32, sl / 196));
         const scale = base * size;
-        const t = base * TOY;
+        const t = scale * TOY;
         toyScale.current = t;
         const house = 10 + w('house', t) / 2;
         const box = 10 + w('house', t) + 10 + w('box', t) / 2;
@@ -136,7 +163,7 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
           scale,
           min: 66 * scale,
           max: L.width - 66 * scale,
-          homes: [midL + (midR - midL) * 0.1, midL + (midR - midL) * 0.9],
+          homes: spread(66 * scale, L.width - 66 * scale, 0.16, 0.84),
           house,
           box,
           bowl,
@@ -157,26 +184,30 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
     };
     measure();
 
-    const views: CatView[] = [0, 1].map((i) => ({
-      apply: (p) => catRefs[i].current?.apply(p),
+    const views: CatView[] = cats.map((cat, i) => ({
+      persona: cat.persona,
+      apply: (p) => catRefs.current[i]?.apply(p),
       place: (x, facing) => {
-        const el = wrapRefs[i].current;
+        const el = wrapRefs.current[i];
         if (!el) return;
         const { y, scale } = lane.current;
         el.style.transform = `translate3d(${(x - FEET_X).toFixed(1)}px, ${(y - FEET_Y).toFixed(1)}px, 0) scale(${(facing * scale).toFixed(3)}, ${scale.toFixed(3)})`;
       },
       setAction: (name, awake) => {
-        const el = wrapRefs[i].current?.querySelector('button');
+        const el = wrapRefs.current[i]?.querySelector('button');
         if (!el) return;
         el.dataset.action = name;
         el.dataset.awake = awake ? 'true' : 'false';
         el.setAttribute('aria-label', `${cats[i].label} is ${name}. Tap to say hello.`);
       },
       setHidden: (hidden) => {
-        wrapRefs[i].current?.classList.toggle('is-hidden', hidden);
+        wrapRefs.current[i]?.classList.toggle('is-hidden', hidden);
+      },
+      setWriting: (writing) => {
+        wrapRefs.current[i]?.classList.toggle('is-writing', writing);
       },
       headPoint: () => {
-        const head = catRefs[i].current?.headElement();
+        const head = catRefs.current[i]?.headElement();
         if (!head) return null;
         const r = head.getBoundingClientRect();
         return { x: r.left + r.width / 2, y: r.top + r.height * 0.45 };
@@ -215,6 +246,17 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
         return r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
       },
       setHouse: (occ) => setHouseCat(occ),
+      setBox: (occ) => setBoxCat(occ),
+      yarnFall: (side) => {
+        const el = yarnDropRef.current;
+        if (!el) return;
+        el.className = `yarn-drop is-falling-${side}`;
+      },
+      yarnBack: () => {
+        const el = yarnDropRef.current;
+        if (!el) return;
+        el.className = 'yarn-drop is-back';
+      },
       pawPrint: (x, facing) => {
         const host = printsRef.current;
         if (!host || host.childElementCount > 26) return;
@@ -234,6 +276,9 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
       meows: () => propsRef.current.meows(),
       stamp: () => propsRef.current.onStamp(),
       name: journalConfig.recipientName,
+      writer: journalConfig.writerCat,
+      writerHold: (held) => propsRef.current.onWriterHold(held),
+      layerLeft: () => layer.getBoundingClientRect().left,
       mood: () => propsRef.current.mood,
       heart: (x, y) => {
         const L = layer.getBoundingClientRect();
@@ -244,7 +289,7 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
       lane: () => lane.current,
     };
 
-    const d = new CatDirector(views as [CatView, CatView], world, env, reducedMotion);
+    const d = new CatDirector(views, world, env, reducedMotion);
     director.current = d;
     d.start();
     (window as unknown as { __cats?: object }).__cats = {
@@ -271,6 +316,7 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
       d.stop();
       director.current = null;
       setZone(0);
+      propsRef.current.onWriterHold(false);
     };
     // the director is created once; preference changes are read through propsRef
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -289,9 +335,13 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
         <BoxBackArt />
       </div>
       {cats.map((cat, i) => (
-        <div key={i} className="cat-wrap" ref={wrapRefs[i]}>
+        <div key={i} className="cat-wrap" ref={(el) => {
+            wrapRefs.current[i] = el;
+          }}>
           <CatCompanion
-            ref={catRefs[i]}
+            ref={(h) => {
+              catRefs.current[i] = h;
+            }}
             coat={cat.coat}
             id={`cat${i}`}
             label={`${cat.label} is resting. Tap to say hello.`}
@@ -311,7 +361,7 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
       </button>
       <button
         type="button"
-        className="toy toy-box"
+        className={`toy toy-box${boxCat !== null ? ' is-occupied' : ''}`}
         ref={toyRefs.boxFront}
         aria-label="Cardboard box — a cat will hop in (or out)"
         onClick={() => director.current?.tapBox()}
@@ -373,8 +423,10 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
           director.current?.releaseYarn();
         }}
       >
-        <div className="yarn-spin" ref={yarnBallRef}>
-          <YarnArt />
+        <div className="yarn-drop" ref={yarnDropRef}>
+          <div className="yarn-spin" ref={yarnBallRef}>
+            <YarnArt />
+          </div>
         </div>
       </button>
       {hearts.map((h) => (

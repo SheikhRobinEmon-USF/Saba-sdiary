@@ -33,11 +33,17 @@ export const journalConfig = {
   },
   /** How big the cats are drawn (1 = the original size). */
   catSize: 2,
-  /** The two cats on the desk (coat: 'tabby' | 'tuxedo'). Labels are read by screen readers. */
+  /**
+   * The cats on the desk. coat: 'tabby' | 'tuxedo' | 'ginger'; persona: 'gentle' | 'sweet' |
+   * 'rascal' (quick, naughty, never still for long). Labels are read by screen readers.
+   */
   cats: [
-    { coat: 'tabby', label: 'The cream tabby with the pink ribbon' },
-    { coat: 'tuxedo', label: 'The little tuxedo cat with the bell' },
-  ] as { coat: 'tabby' | 'tuxedo'; label: string }[],
+    { coat: 'tabby', label: 'The cream tabby with the pink ribbon', persona: 'gentle' },
+    { coat: 'tuxedo', label: 'The little tuxedo cat with the bell', persona: 'sweet' },
+    { coat: 'ginger', label: 'The fluffy ginger rascal with the heart charm', persona: 'rascal' },
+  ] as { coat: 'tabby' | 'tuxedo' | 'ginger'; label: string; persona: 'gentle' | 'sweet' | 'rascal' }[],
+  /** Which cat (index in `cats`) picks up the quill and writes when you type; null for none. */
+  writerCat: 0 as number | null,
   /** LocalStorage document key (versioned). */
   storageKey: 'the-scribe:v1',
   /** File name stem for exports. */

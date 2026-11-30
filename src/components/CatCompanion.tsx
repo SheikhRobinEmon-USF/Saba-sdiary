@@ -1,18 +1,23 @@
 import { forwardRef, useImperativeHandle, useRef, type ReactNode } from 'react';
 import { applyPose, type Pose, type RigParts } from '../cats/catRig';
 
-export type Coat = 'tabby' | 'tuxedo';
+export type Coat = 'tabby' | 'tuxedo' | 'ginger';
 
-const COATS = {
+export const COATS = {
   tabby: {
     fur: '#f1e2c8', shade: '#d6bb92', deep: '#b8986c', line: '#4d342a', stripe: '#9a7556', paw: '#f6ebd7', chest: '#fbf3e4', muzzle: '#fbf4e8',
     ribbon: '#d49aa8', ribbonDark: '#8a4f60', ribbonLight: '#f2cfd7', irisIn: '#f3d28a', irisOut: '#b98a3c', innerEar: '#f0c9d1', nose: '#cf8d9c',
-    whisker: '#5b4034', sheen: '#fffaf0', bell: null as string | null,
+    whisker: '#5b4034', sheen: '#fffaf0', bell: null as string | null, charm: 'bow' as 'bow' | 'bell' | 'heart',
   },
   tuxedo: {
     fur: '#5a463d', shade: '#3f3029', deep: '#2f231e', line: '#22180f', stripe: null as string | null, paw: '#f7f0e3', chest: '#f8f1e4', muzzle: '#f8f1e4',
     ribbon: '#8a4a5c', ribbonDark: '#4d2531', ribbonLight: '#c4808f', irisIn: '#dfe39a', irisOut: '#8b9443', innerEar: '#d9a6b2', nose: '#d08e9d',
-    whisker: '#f3ece0', sheen: '#8a7468', bell: '#d1ad5f',
+    whisker: '#f3ece0', sheen: '#8a7468', bell: '#d1ad5f' as string | null, charm: 'bell' as 'bow' | 'bell' | 'heart',
+  },
+  ginger: {
+    fur: '#f3b982', shade: '#e0924f', deep: '#c07236', line: '#5a3322', stripe: '#c4652c', paw: '#fce9d4', chest: '#fdf2e4', muzzle: '#fdf4e8',
+    ribbon: '#cfae6a', ribbonDark: '#7d6232', ribbonLight: '#f3e0b0', irisIn: '#dbe99c', irisOut: '#6e8f38', innerEar: '#f4c2b8', nose: '#d9877f',
+    whisker: '#6a3e28', sheen: '#fff4e4', bell: '#d1ad5f' as string | null, charm: 'heart' as 'bow' | 'bell' | 'heart',
   },
 };
 
@@ -20,6 +25,8 @@ export interface CatHandle {
   apply(p: Pose): void;
   svg(): SVGSVGElement | null;
   headElement(): SVGGElement | null;
+  /** a point at the near front shoulder (where the writing arm attaches) */
+  shoulderElement(): SVGElement | null;
 }
 
 interface Props {
@@ -93,6 +100,7 @@ const CatCompanion = forwardRef<CatHandle, Props>(function CatCompanion({ coat, 
     },
     svg: () => svgRef.current,
     headElement: () => (r.current.head as SVGGElement | undefined) ?? null,
+    shoulderElement: () => (r.current.shoulder as SVGElement | undefined) ?? null,
   }));
 
   const S = { stroke: c.line, strokeWidth: 1.5, strokeLinejoin: 'round' as const, strokeLinecap: 'round' as const };
@@ -118,7 +126,8 @@ const CatCompanion = forwardRef<CatHandle, Props>(function CatCompanion({ coat, 
   );
 
   const frontLeg = (k: 'fn' | 'ff', far: boolean): ReactNode => (
-    <g ref={set(`${k}Top`)}>
+    <g ref={set(`${k}Top`)} className={`leg-${k}`}>
+      {k === 'fn' && <circle ref={set('shoulder')} r=".1" fill="none" />}
       <g ref={set(`${k}Upper`)}>
         <path d="M-7 -7 L7 -7 L6.4 16.5 L-6.4 16.5 Z" fill={legFill(far, false, true)} />
         <path d="M-7 -2 C-7.4 6 -6.8 12 -6.4 16.5 M7 -2 C7.2 6 6.8 12 6.4 16.5" fill="none" {...S} />
@@ -314,7 +323,13 @@ const CatCompanion = forwardRef<CatHandle, Props>(function CatCompanion({ coat, 
               <path d="M2 2.6 C11 10.6 30 10.6 39 2.6" fill="none" stroke={c.ribbonLight} strokeWidth="1" strokeLinecap="round" opacity=".8" />
               <path d="M1 3.5 C10 12.5 31 12.5 40 3.5" fill="none" stroke={c.ribbonDark} strokeWidth=".7" opacity=".55" />
               <g transform="translate(21 11.4)">
-                {c.bell ? (
+                {c.charm === 'heart' ? (
+                  <>
+                    <path d="M-1.2 -1 L1.2 -1 L.9 1.6 L-.9 1.6 Z" fill={c.ribbonDark} />
+                    <path d="M0 9.6 C-4.4 6.6 -5.6 4.6 -5.6 3 C-5.6 1.6 -4.5 .6 -3.2 .6 C-2 .6 -1 1.3 0 2.6 C1 1.3 2 .6 3.2 .6 C4.5 .6 5.6 1.6 5.6 3 C5.6 4.6 4.4 6.6 0 9.6 Z" fill="#c88f9d" stroke="#794454" strokeWidth=".8" />
+                    <path d="M-3.4 2.4 C-2.8 1.8 -2 1.8 -1.6 2.2" stroke="#f4dce1" strokeWidth=".8" fill="none" strokeLinecap="round" />
+                  </>
+                ) : c.charm === 'bell' ? (
                   <>
                     <path d="M-1.4 -1 L1.4 -1 L1 1.4 L-1 1.4 Z" fill={c.ribbonDark} />
                     <circle cy="4.4" r="4.2" fill={`url(#${id}-bell)`} stroke="#6b5530" strokeWidth=".8" />

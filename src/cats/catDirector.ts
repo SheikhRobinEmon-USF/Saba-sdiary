@@ -27,12 +27,18 @@ import { POSES, POSE_KEYS, blend, type Pose } from './catRig';
 export type Posture = 'sleep' | 'loaf' | 'sphinx' | 'sit' | 'stand';
 export type Place = 'house' | 'box' | null;
 
+export type Persona = 'gentle' | 'sweet' | 'rascal';
+
 export interface CatView {
+  /** temperament: the rascal is quicker, naughtier and never sits still for long */
+  persona: Persona;
   apply(p: Pose): void;
   /** x = centre of the cat on the lane (layer px); facing in [-1, 1]. */
   place(x: number, facing: number): void;
   setAction(name: string, awake: boolean): void;
   setHidden(hidden: boolean): void;
+  /** the writing arm replaces her near foreleg while she holds the quill */
+  setWriting(writing: boolean): void;
   /** Head position in client coordinates (for hearts and gaze). */
   headPoint(): { x: number; y: number } | null;
 }
@@ -41,7 +47,7 @@ export interface Lane {
   y: number;
   min: number;
   max: number;
-  homes: [number, number];
+  homes: number[];
   scale: number;
   house: number | null;
   box: number | null;
@@ -58,6 +64,10 @@ export interface WorldView {
   placeYarn(x: number, rot: number): void;
   setBowl(food: number): void;
   setHouse(occupant: number | null): void;
+  setBox(occupant: number | null): void;
+  /** the yarn rolls off the edge of the desk (and later bounces back) */
+  yarnFall(side: 'l' | 'r'): void;
+  yarnBack(): void;
   pawPrint(x: number, facing: number): void;
   placeFish(i: number, x: number, y: number, dir: number, tilt: number): void;
   feedFish(): void;
@@ -83,6 +93,12 @@ export interface DirectorEnv {
   stamp(): boolean;
   /** The recipient's name, lower-case (the cats know it). */
   name: string;
+  /** index of the cat who holds the quill and writes (null: nobody) */
+  writer: number | null;
+  /** she takes hold of the quill (true) or lets it go (false) */
+  writerHold(held: boolean): void;
+  /** left edge of the cats' layer in client px (to place the writer under the quill) */
+  layerLeft(): number;
   /** Whether the periodic meows (ambient sound) are on. */
   meows(): boolean;
   /** 'lively': free to roam; 'calm': mostly rest, move only when played with. */
@@ -155,6 +171,8 @@ class Cat {
   /** something she means to do once the writing pauses */
   intent: string | null = null;
   lastReact = -1e9;
+  /** holding the quill and writing */
+  writing = false;
   /** the last thing in the writing she reacted to (for tests and curious minds) */
   reaction = '';
   constructor(
@@ -175,6 +193,9 @@ class Cat {
   get awake(): boolean {
     return this.posture !== 'sleep';
   }
+  get rascal(): boolean {
+    return this.view.persona === 'rascal';
+  }
   get busyMoving(): boolean {
     return this.cur?.kind === 'walk' || this.cur?.kind === 'slide' || this.steps.some((s) => s.kind === 'walk' || s.kind === 'slide');
   }
@@ -189,7 +210,7 @@ export class CatDirector {
   private meowAt = performance.now() + rnd(9000, 16000);
   private playedAt = -1e9;
   private reduced: boolean;
-  private yarn = { x: 0, vx: 0, rot: 0, dragging: false, samples: [] as { x: number; t: number }[] };
+  private yarn = { x: 0, vx: 0, rot: 0, dragging: false, samples: [] as { x: number; t: number }[], knocked: false, gone: false };
   private bowl = 1;
   private houseOwner: number | null = null;
   private boxOwner: number | null = null;
@@ -201,21 +222,21 @@ export class CatDirector {
   private lastRead = performance.now();
 
   constructor(
-    views: [CatView, CatView],
+    views: CatView[],
     private world: WorldView,
     private env: DirectorEnv,
     reducedMotion: boolean,
   ) {
     const lane = env.lane();
     this.reduced = reducedMotion;
-    this.cats = [new Cat(0, views[0], 'sleep', lane.homes[0], 1), new Cat(1, views[1], 'loaf', lane.homes[1], -1)];
+    const start: Posture[] = ['sleep', 'loaf', 'sit', 'loaf'];
+    this.cats = views.map((v, i) => new Cat(i, v, start[i % start.length], lane.homes[i] ?? lane.homes[0], i % 2 ? -1 : 1));
     this.yarn.x = lane.yarnHome;
     for (const c of this.cats) this.render(c, 0, true);
     this.world.placeYarn(this.yarn.x, 0);
     this.world.setBowl(this.bowl);
     if (!reducedMotion) {
-      this.cats[0].steps.push(wait(rnd(2500, 5000)));
-      this.cats[1].steps.push(wait(rnd(1200, 2500)));
+      this.cats.forEach((c, i) => c.steps.push(wait(rnd(1200, 2500) + i * rnd(700, 1600))));
     }
   }
 
@@ -282,6 +303,10 @@ export class CatDirector {
       this.render(c, 0, true);
       return;
     }
+    if (c.writing) {
+      this.env.sound('purr', i);
+      return;
+    }
     this.played();
     this.interrupt(c);
     if (!c.awake) {
@@ -303,6 +328,11 @@ export class CatDirector {
       ['bat', c.posture === 'sit' && !c.inside ? 2 : 0],
       ['bow', c.posture === 'stand' && !c.inside ? 2 : 0],
     ]);
+    if (c.rascal && !c.inside && Math.random() < 0.5) {
+      this.env.sound('chirp', i);
+      this.run(c, 'showing off with a pounce', this.pounceSteps(c));
+      return;
+    }
     if (choice !== 'meow') this.env.sound('purr', i);
     if (choice === 'bat') this.run(c, 'batting a paw at you', this.batSteps());
     else if (choice === 'bow') this.run(c, 'doing a little play bow', this.stretchSteps());
@@ -314,7 +344,7 @@ export class CatDirector {
 
   /** Flick the yarn along the desk; a cat will usually give chase. */
   kickYarn(vx?: number): void {
-    if (this.reduced) return;
+    if (this.reduced || this.yarn.gone) return;
     this.played();
     const lane = this.env.lane();
     const dir = vx !== undefined ? Math.sign(vx) : this.yarn.x > (lane.min + lane.max) / 2 ? -1 : 1;
@@ -323,7 +353,7 @@ export class CatDirector {
   }
 
   dragYarn(x: number): void {
-    if (this.reduced) return;
+    if (this.reduced || this.yarn.gone) return;
     const lane = this.env.lane();
     this.yarn.dragging = true;
     this.yarn.vx = 0;
@@ -351,7 +381,7 @@ export class CatDirector {
     if (this.reduced) return;
     this.played();
     for (const c of this.cats) c.hunger = Math.max(c.hunger, 0.7);
-    const eater = this.nearest(this.env.lane().bowl ?? 0, (c) => !c.inside);
+    const eater = this.nearest(this.env.lane().bowl ?? 0, (c) => !c.inside && !c.writing);
     if (eater) {
       this.interrupt(eater);
       if (!eater.awake) this.env.sound('chirp', eater.index);
@@ -368,7 +398,7 @@ export class CatDirector {
       this.run(c, 'coming out of the cat house', this.exitHouseSteps(c));
       return;
     }
-    const c = this.nearest(this.env.lane().house ?? 0, (k) => !k.inside);
+    const c = this.nearest(this.env.lane().house ?? 0, (k) => !k.inside && !k.writing);
     if (c) {
       this.interrupt(c);
       this.act(c, 'house');
@@ -384,7 +414,7 @@ export class CatDirector {
       this.run(c, 'hopping out of the box', this.exitBoxSteps(c));
       return;
     }
-    const c = this.nearest(this.env.lane().box ?? 0, (k) => !k.inside);
+    const c = this.nearest(this.env.lane().box ?? 0, (k) => !k.inside && !k.writing);
     if (c) {
       this.interrupt(c);
       this.act(c, 'box');
@@ -394,7 +424,7 @@ export class CatDirector {
   /** Make a cat do a named behaviour now (tests and the toys use this). */
   perform(i: number, name: string): void {
     const c = this.cats[i];
-    if (!c || this.reduced) return;
+    if (!c || this.reduced || c.writing) return;
     this.played();
     if (name === 'social') {
       this.social(performance.now(), true);
@@ -427,6 +457,7 @@ export class CatDirector {
       this.stepYarn(dt);
       this.stepFish(dt, now);
       for (const c of this.cats) {
+        if (c.writing) this.tendWriter(c, now);
         this.advance(c, dt, typing);
         this.render(c, dt);
       }
@@ -445,13 +476,28 @@ export class CatDirector {
 
   private stepYarn(dt: number): void {
     const y = this.yarn;
-    if (y.dragging || Math.abs(y.vx) < 0.002) {
+    if (y.gone || y.dragging || Math.abs(y.vx) < 0.002) {
       y.vx = y.dragging ? y.vx : 0;
       return;
     }
     const lane = this.env.lane();
     y.x += y.vx * dt;
     if (y.x < lane.min || y.x > lane.max) {
+      if (y.knocked) {
+        // knocked clean off the desk… it bounces back a little later
+        y.gone = true;
+        y.knocked = false;
+        y.vx = 0;
+        this.world.yarnFall(y.x < lane.min ? 'l' : 'r');
+        window.setTimeout(() => {
+          y.x = this.env.lane().yarnHome;
+          y.rot = 0;
+          y.gone = false;
+          this.world.placeYarn(y.x, 0);
+          this.world.yarnBack();
+        }, 4200);
+        return;
+      }
       y.x = clamp(y.x, lane.min, lane.max);
       y.vx = -y.vx * 0.55;
     }
@@ -515,7 +561,7 @@ export class CatDirector {
     const lane = this.env.lane();
     const target = clamp(typeof s.toX === 'function' ? s.toX() : s.toX, lane.min, lane.max);
     const dist = target - c.x;
-    const vmax = (s.run ? 0.19 : 0.085) * lane.scale;
+    const vmax = (s.run ? 0.19 : 0.085) * lane.scale * (c.rascal ? 1.35 : 1);
     const acc = (s.run ? 0.0009 : 0.0004) * lane.scale;
     if (Math.abs(dist) > 3) c.facing = dist > 0 ? 1 : -1;
     const stop = Math.sqrt(2 * acc * Math.abs(dist));
@@ -527,7 +573,7 @@ export class CatDirector {
     const before = c.walkPhase;
     c.walkPhase += (move / stride) * Math.PI * 2;
     if (Math.floor(before / Math.PI) !== Math.floor(c.walkPhase / Math.PI)) this.world.pawPrint(c.x + c.facing * 26 * lane.scale, c.facing);
-    const amp = clamp(c.vx / (0.085 * lane.scale), 0, 1.25);
+    const amp = clamp(c.vx / (0.085 * lane.scale * (c.rascal ? 1.35 : 1)), 0, 1.25);
     const ph = c.walkPhase;
     const A = 23 * amp;
     const lift = (v: number) => Math.max(0, v) * 32 * amp;
@@ -640,6 +686,8 @@ export class CatDirector {
   private run(c: Cat, action: string, steps: Step[]): void {
     c.action = action;
     c.view.setAction(action, true);
+    // the rascal never sits still for long
+    if (c.rascal) for (const st of steps) if (st.kind === 'wait' && st.dur > 1500) st.dur *= 0.5;
     c.steps.push(...steps);
   }
 
@@ -822,7 +870,7 @@ export class CatDirector {
 
   private summonChaser(): void {
     if (this.chaser && !this.chaser.inside) return;
-    const c = this.nearest(this.yarn.x, (k) => !k.inside && k.awake) ?? this.nearest(this.yarn.x, (k) => !k.inside);
+    const c = this.nearest(this.yarn.x, (k) => !k.inside && k.awake && !k.writing) ?? this.nearest(this.yarn.x, (k) => !k.inside && !k.writing);
     if (!c) return;
     this.interrupt(c);
     if (!c.awake) this.run(c, 'waking up for the yarn', [tw({ ...POSES.sphinx, eye: 1, pupilW: 2.5 }, 500), call(() => this.setPosture(c, 'sphinx'))]);
@@ -899,6 +947,7 @@ export class CatDirector {
           return;
         }
         this.boxOwner = c.index;
+        this.world.setBox(c.index);
       }),
       this.label(c, 'hopping into the box — if it fits, she sits'),
       { kind: 'slide', toX: (approach + box) / 2, dur: 260, to: { ...POSES.stand, y: -40, bodyRot: -10, fnS: -30, ffS: -26, hnH: 24, hfH: 20 }, ease: out },
@@ -932,6 +981,7 @@ export class CatDirector {
       call(() => {
         c.inside = null;
         this.boxOwner = null;
+        this.world.setBox(null);
         c.posture = 'stand';
       }),
       tw(POSES.stand, 360),
@@ -986,7 +1036,7 @@ export class CatDirector {
   /** While someone writes: no walking, nothing sudden. */
   private calmDown(): void {
     for (const c of this.cats) {
-      if (c.inside) continue;
+      if (c.inside || c.writing) continue;
       if (c.busyMoving) {
         this.interrupt(c);
         this.run(c, 'settling down to watch you write', this.go(c, 'sit', 500));
@@ -998,7 +1048,9 @@ export class CatDirector {
   private ambientMeow(now: number, typing: boolean): void {
     this.meowAt = now + rnd(22000, 46000);
     if (!this.env.meows() || typing) return;
-    const c = this.cats.filter((k) => k.awake && k.inside !== 'house' && !k.busyMoving && k.cur?.kind !== 'tween')[Math.random() < 0.5 ? 0 : 1] ?? this.cats.find((k) => k.awake && !k.busyMoving && k.inside !== 'house');
+    const ok = this.cats.filter((k) => k.awake && k.inside !== 'house' && !k.busyMoving && !k.writing);
+    const rascal = ok.find((k) => k.rascal);
+    const c = rascal && Math.random() < 0.55 ? rascal : ok[Math.floor(Math.random() * ok.length)];
     if (!c) return;
     c.cur = null;
     const rest = c.steps;
@@ -1008,6 +1060,10 @@ export class CatDirector {
   }
 
   private choose(c: Cat, typing: boolean): void {
+    if (c.writing) {
+      this.run(c, 'writing in your diary', [tw(this.writingPose(), 400), wait(900), tw({ tongue: 0.12 }, 300), wait(600), tw({ tongue: 0.32 }, 300)]);
+      return;
+    }
     const lane = this.env.lane();
     const calmMood = this.env.mood() === 'calm';
     if (c.intent && !typing && !c.inside) {
@@ -1026,6 +1082,7 @@ export class CatDirector {
     }
     if (typing || calmMood) {
       const calm = pick<string>([
+        ['stalk', c.rascal && c.awake && typing ? 5 : 0],
         ['watch', c.awake ? 4 : 0],
         ['blink', c.awake ? 2 : 0],
         ['ear', 2],
@@ -1035,6 +1092,19 @@ export class CatDirector {
         ['groom', !typing && c.awake ? 1 : 0],
       ]);
       switch (calm) {
+        case 'stalk':
+          this.run(c, 'stalking the quill — such a rascal', [
+            ...this.go(c, 'stand', 400),
+            tw({ ...POSES.crouch, pupilW: 2.8, earNear: 10, earFar: -6 }, 500),
+            tw({ bodyRot: 7 }, 160),
+            tw({ bodyRot: 3 }, 160),
+            tw({ bodyRot: 7 }, 160),
+            tw({ bodyRot: 3 }, 160),
+            wait(rnd(1500, 3000)),
+            tw({ ...POSES.stand, pupilW: 2 }, 400),
+            call(() => this.setPosture(c, 'stand')),
+          ]);
+          return;
         case 'watch':
           this.run(c, 'watching the quill write', [...(c.posture === 'stand' ? this.go(c, 'sit') : []), tw({ pupilW: 2.2, earNear: 6, earFar: -4 }, 400), wait(rnd(3000, 6000))]);
           return;
@@ -1070,6 +1140,21 @@ export class CatDirector {
           : c.posture === 'sit'
             ? [['groom', 3], ['flick', 1], ['bat', 1], ['tilt', 1], ['yawn', 1], ['loaf', 1], ['stand', 1], ['home', far ? 2 : 0], ['yarn', 2 * toys], ['box', lane.box !== null ? 1.2 : 0], ['eat', c.hunger > 0.5 ? 1.5 : 0], ['aquarium', lane.aquarium !== null ? 2.2 : 0]]
             : [['stretch', 2], ['wander', 2], ['sit', 2], ['pounce', 1], ['home', far ? 3 : 0], ['yarn', 2], ['box', lane.box !== null ? 1 : 0], ['aquarium', lane.aquarium !== null ? 2.4 : 0]];
+    if (c.rascal) {
+      const others = this.cats.some((k) => k !== c && !k.inside);
+      if (c.posture === 'sleep') options.push(['wake', 6], ['stretchUp', 4]);
+      else
+        options.push(
+          ['zoomies', 3],
+          ['knock', this.yarn.gone ? 0 : 3],
+          ['ambush', others ? 2.5 : 0],
+          ['aquarium', lane.aquarium !== null ? 2.5 : 0],
+          ['box', lane.box !== null ? 1.5 : 0],
+          ['eat', lane.bowl !== null ? 1.5 : 0],
+          ['pounce', 1.5],
+          ['meow', this.env.meows() ? 1 : 0],
+        );
+    }
     this.act(c, pick(options));
     c.hunger = Math.min(1, c.hunger + 0.06);
   }
@@ -1154,8 +1239,20 @@ export class CatDirector {
         this.run(c, 'trotting to the food bowl', this.eatSteps(c));
         break;
       case 'aquarium':
-        this.run(c, 'going to watch the fish', this.aquariumSteps(c));
+        this.run(c, c.rascal ? 'plotting to catch a fish' : 'going to watch the fish', this.aquariumSteps(c));
         break;
+      case 'zoomies':
+        this.run(c, 'doing the zoomies!', this.zoomiesSteps(c));
+        break;
+      case 'knock':
+        this.run(c, 'eyeing the yarn ball… and you', this.knockSteps(c));
+        break;
+      case 'ambush': {
+        const victim = this.cats.filter((k) => k !== c && !k.inside && !k.busyMoving && !k.writing)[0];
+        if (victim) this.run(c, 'sneaking up on her friend', this.ambushSteps(c, victim));
+        else this.run(c, 'doing the zoomies!', this.zoomiesSteps(c));
+        break;
+      }
       case 'read':
         this.run(c, 'coming to read what you wrote', this.readSteps(c));
         break;
@@ -1176,7 +1273,7 @@ export class CatDirector {
     this.foodX = rnd(66, 108);
     if (this.reduced) return;
     this.played();
-    const c = this.nearest(this.env.lane().aquarium ?? 0, (k) => !k.inside && k.watch === null);
+    const c = this.nearest(this.env.lane().aquarium ?? 0, (k) => !k.inside && k.watch === null && !k.writing);
     if (c) {
       this.interrupt(c);
       if (!c.awake) this.env.sound('chirp', c.index);
@@ -1275,6 +1372,166 @@ export class CatDirector {
     return s;
   }
 
+  // ------------------------------------------------------ the writer cat
+
+  /** Someone typed or erased: the writer cat takes up the quill (if she hasn't). */
+  writeActivity(): void {
+    if (this.reduced || this.env.writer === null) return;
+    const c = this.cats[this.env.writer];
+    if (!c || c.writing) return;
+    this.interrupt(c);
+    if (c.inside) {
+      this.leave(c);
+      c.pose = { ...POSES.stand };
+      c.posture = 'stand';
+      this.render(c, 0, true);
+    }
+    c.writing = true;
+    c.view.setWriting(true);
+    this.env.writerHold(true);
+    this.run(c, 'picking up the quill', [call(() => (c.facing = -1)), ...this.go(c, 'sit', 350), this.label(c, 'writing in your diary'), tw(this.writingPose(), 380)]);
+  }
+
+  private writingPose(): Partial<Pose> {
+    return { ...POSES.sit, headRot: POSES.sit.headRot - 16, tongue: 0.32, earNear: 6, earFar: -3, pupilW: 2, eye: 1 };
+  }
+
+  private writerTarget(c: Cat): number | null {
+    const q = this.env.quill();
+    const lane = this.env.lane();
+    if (!q) return null;
+    const qx = q.x - this.env.layerLeft();
+    void c;
+    // like a right-handed writer: sit to the right of the nib, so her arm
+    // crosses blank paper ahead of the words rather than what is written
+    return clamp(qx + 70 * lane.scale, lane.min, lane.max);
+  }
+
+  /** Keep the writer under the line being written, and put the pen down after a pause. */
+  private tendWriter(c: Cat, now: number): void {
+    const q = this.env.quill();
+    if (now - this.env.lastTyped() > 8000 && !(q && q.active)) {
+      c.writing = false;
+      this.interrupt(c);
+      this.env.writerHold(false);
+      this.run(c, 'putting the quill down', [
+        wait(420),
+        call(() => c.view.setWriting(false)),
+        tw({ tongue: 0, headRot: POSES.sit.headRot }, 300),
+        this.label(c, 'licking the ink off her paw'),
+        ...this.groomSteps(c),
+        ...this.slowBlink(),
+      ]);
+      return;
+    }
+    if (c.busyMoving) return;
+    const lane = this.env.lane();
+    const target = this.writerTarget(c);
+    if (target === null) return;
+    c.facing = -1;
+    if (Math.abs(target - c.x) > 70 * lane.scale) {
+      this.interrupt(c);
+      this.run(c, 'following the line she is writing', [
+        ...this.go(c, 'stand', 220),
+        { kind: 'walk', toX: () => this.writerTarget(c) ?? c.x, until: () => Math.abs((this.writerTarget(c) ?? c.x) - c.x) < 8 * lane.scale },
+        call(() => (c.facing = -1)),
+        ...this.go(c, 'sit', 300),
+        this.label(c, 'writing in your diary'),
+        tw(this.writingPose(), 300),
+      ]);
+    }
+  }
+
+  // ------------------------------------------------------ mischief
+
+  /** Mad dashes up and down the desk, then grooming as if nothing happened. */
+  private zoomiesSteps(c: Cat): Step[] {
+    const lane = this.env.lane();
+    const a = lane.min + (lane.max - lane.min) * rnd(0.02, 0.15);
+    const b = lane.max - (lane.max - lane.min) * rnd(0.02, 0.15);
+    const first = c.x - a > b - c.x ? a : b;
+    const second = first === a ? b : a;
+    return [
+      ...this.go(c, 'stand', 300),
+      tw({ ...POSES.crouch, pupilW: 2.9, earNear: -12, earFar: 10 }, 260),
+      { kind: 'walk', toX: first, run: true },
+      tw({ bodyRot: -8, y: -10 }, 140, out),
+      tw({ bodyRot: 0, y: 0 }, 140),
+      { kind: 'walk', toX: second, run: true },
+      { kind: 'walk', toX: lane.homes[c.index], run: true },
+      this.label(c, 'acting as if nothing happened'),
+      ...this.groomSteps(c),
+    ];
+  }
+
+  /** The classic: stare at you, then push the yarn clean off the desk. */
+  private knockSteps(c: Cat): Step[] {
+    const lane = this.env.lane();
+    const reach = 50 * lane.scale;
+    // push it towards the nearer edge of the desk
+    const toward = () => (this.yarn.x - lane.min < lane.max - this.yarn.x ? -1 : 1);
+    return [
+      ...this.walkTo(c, () => this.yarn.x - toward() * reach),
+      call(() => (c.facing = toward() > 0 ? 1 : -1)),
+      ...this.go(c, 'sit', 400),
+      this.label(c, 'staring at you while she pushes the yarn…'),
+      tw({ ...POSES.sit, headRot: POSES.sit.headRot - 4, pupilX: -0.4, pupilW: 1.4, earNear: 4 }, 500),
+      wait(900),
+      tw(key('bat', { fnS: -60, fnE: -10, pupilX: -0.4 }), 360),
+      call(() => (this.yarn.vx = toward() * 0.06 * lane.scale)),
+      tw({ ...POSES.sit, pupilX: -0.4 }, 380),
+      wait(700),
+      tw(key('bat', { fnS: -64, fnE: -12, pupilX: -0.5 }), 340),
+      call(() => (this.yarn.vx = toward() * 0.07 * lane.scale)),
+      tw({ ...POSES.sit, pupilX: -0.5 }, 380),
+      wait(800),
+      this.label(c, 'knocking the yarn off the desk — oops'),
+      tw(key('bat', { fnS: -92, fnE: -6 }), 160, out),
+      call(() => {
+        this.yarn.knocked = true;
+        this.yarn.vx = toward() * 1.1 * lane.scale;
+      }),
+      tw({ ...POSES.sit, pupilW: 2.2 }, 400),
+      wait(600),
+      this.label(c, 'not sorry at all'),
+      ...this.slowBlink(),
+    ];
+  }
+
+  /** Butt-wiggle behind a friend, pounce — she startles and swats back. */
+  private ambushSteps(c: Cat, v: Cat): Step[] {
+    const lane = this.env.lane();
+    const side = c.x < v.x ? -1 : 1;
+    const crouchAt = () => clamp(v.x + side * 150 * lane.scale, lane.min, lane.max);
+    return [
+      ...this.walkTo(c, crouchAt),
+      call(() => (c.facing = side > 0 ? -1 : 1)),
+      tw({ ...POSES.crouch, pupilW: 3, earNear: 8 }, 500),
+      ...[0, 1, 2, 3, 4].flatMap(() => [tw({ bodyRot: 9, x: -2 }, 100), tw({ bodyRot: 2, x: 2 }, 100)]),
+      ...this.pounceSteps(c, () => {
+        // the friend startles…
+        if (v.inside || v.busyMoving) return;
+        const was = v.posture;
+        v.cur = null;
+        v.steps.unshift(
+          this.label(v, 'startled by a pounce!'),
+          tw({ y: -16, earNear: -24, earFar: 16, pupilW: 3, eye: 1, tailCurl: -4 }, 140, out),
+          tw({ y: 0 }, 160),
+          ...(was === 'sleep' ? [tw({ ...POSES.sphinx, eye: 1 }, 300), call(() => this.setPosture(v, 'sphinx'))] : []),
+          call(() => (v.facing = (c.x < v.x ? -1 : 1) as 1 | -1)),
+          this.label(v, 'swatting back'),
+          tw({ fnS: -70, fnE: -20 }, 150, out),
+          tw({ fnS: v.pose.fnS, fnE: v.pose.fnE, earNear: 0, earFar: 0 }, 300),
+        );
+      }),
+      this.label(c, 'running off before she gets caught'),
+      { kind: 'walk', toX: lane.homes[c.index], run: true },
+      ...this.go(c, 'sit', 400),
+      this.label(c, 'looking completely innocent'),
+      ...this.slowBlink(),
+    ];
+  }
+
   // ------------------------------------------------------ the writing
 
   /** The writer typed, finished a word, a sentence or a paragraph, or erased. */
@@ -1289,8 +1546,8 @@ export class CatDirector {
     const ready = (c: Cat) => now - c.lastReact > 2500;
     const watcher = awake.filter(ready).sort((a, b) => Number(b.action.includes('watch')) - Number(a.action.includes('watch')))[0];
     const now2 = (c: Cat, action: string, steps: Step[]) => {
-      // never cut into a walk, a hop or a synchronised greeting
-      if (c.busyMoving || c.cur?.kind === 'until') return;
+      // never cut into a walk, a hop or a synchronised greeting — or the writer at work
+      if (c.busyMoving || c.cur?.kind === 'until' || c.writing) return;
       c.lastReact = now;
       c.reaction = action;
       const resume = c.cur && c.cur.kind !== 'call' ? [c.cur] : [];
@@ -1363,7 +1620,7 @@ export class CatDirector {
       return;
     }
     if (/^(sad|cry|cried|crying|tears|lonely|hurt|miss|missed|missing|upset|anxious|worried|scared)$/.test(w)) {
-      const c = this.nearest(this.env.lane().pageMid, (k) => !k.inside) ?? null;
+      const c = this.nearest(this.env.lane().pageMid, (k) => !k.inside && !k.writing) ?? null;
       if (c) {
         now2(c, 'sensing you might be sad', [tw({ earNear: -8, earFar: 6, eye: 0.7 }, 300), wait(500), tw({ earNear: 0, earFar: 0, eye: 1 }, 400)]);
         c.intent = 'comfort';
@@ -1374,7 +1631,7 @@ export class CatDirector {
   /** After a good stretch of writing and a pause, a cat comes to read it. */
   private maybeRead(now: number): void {
     if (this.written < 60 || now - this.env.lastTyped() < 4500 || now - this.lastRead < 20000 || this.env.mood() === 'calm') return;
-    const c = this.nearest(this.env.lane().pageMid, (k) => !k.inside && !k.busyMoving && !k.intent && k.awake);
+    const c = this.nearest(this.env.lane().pageMid, (k) => !k.inside && !k.busyMoving && !k.intent && k.awake && !k.writing);
     if (!c) return;
     this.written = 0;
     this.lastRead = now;
@@ -1437,17 +1694,30 @@ export class CatDirector {
       this.world.setHouse(null);
       this.houseOwner = null;
     }
-    if (c.inside === 'box') this.boxOwner = null;
+    if (c.inside === 'box') {
+      this.boxOwner = null;
+      this.world.setBox(null);
+    }
     c.inside = null;
     c.view.setHidden(false);
     c.pose.y = 0;
   }
 
-  /** One cat walks over to the other to say hello; sometimes they nap together. */
+  /** One cat walks over to another to say hello; sometimes they nap together. */
   private social(now: number, forced: boolean): void {
     this.socialAt = now + rnd(30000, 52000);
     if (this.env.mood() === 'calm' && !forced) return;
-    const [a, b] = Math.random() < 0.5 ? this.cats : [this.cats[1], this.cats[0]];
+    if (this.cats.length < 2) return;
+    const free = this.cats.filter((k) => !k.writing);
+    if (free.length < 2) return;
+    const a = free[Math.floor(Math.random() * free.length)];
+    const others = free.filter((k) => k !== a);
+    const b = others[Math.floor(Math.random() * others.length)];
+    if (a.rascal && Math.random() < 0.5 && !a.inside && !a.busyMoving && !b.inside && !b.busyMoving && !this.cats.some((k) => k.intent)) {
+      this.interrupt(a);
+      this.run(a, 'sneaking up on her friend', this.ambushSteps(a, b));
+      return;
+    }
     if (a.inside || b.inside === 'house' || a.busyMoving || b.busyMoving || this.chaser) return;
     // don't interrupt a cat who is reading, comforting, or about to do something she wants to
     if (this.cats.some((c) => c.intent || /read|company|signature|fish/.test(c.action))) return;

@@ -19,8 +19,8 @@ export const TOY_SIZES = {
 export const TANK = { x0: 22, x1: 154, y0: 32, y1: 90 };
 export const FISH_COLOURS = ['#e8a07c', '#d98aa0', '#efc070'];
 
-export function HouseArt({ occupant }: { occupant: 'tabby' | 'tuxedo' | null }) {
-  const iris = occupant === 'tuxedo' ? '#c9cf7a' : '#e0b96a';
+export function HouseArt({ occupant }: { occupant: 'tabby' | 'tuxedo' | 'ginger' | null }) {
+  const iris = occupant === 'tuxedo' ? '#c9cf7a' : occupant === 'ginger' ? '#c4dc7e' : '#e0b96a';
   return (
     <svg viewBox="0 0 132 124" width="132" height="124" aria-hidden="true" focusable="false">
       <defs>
