@@ -15,6 +15,8 @@ export interface Pose {
   bodyRot: number;
   bodyY: number;
   bodySX: number;
+  /** Ribcage expansion, independent of the limb and head joints. */
+  bodySY: number;
   headRot: number;
   headX: number;
   headY: number;
@@ -35,6 +37,11 @@ export interface Pose {
   ffS: number;
   ffE: number;
   ffL: number;
+  /** Wrist and ankle flexion relative to the lower leg. */
+  fnP: number;
+  ffP: number;
+  hnP: number;
+  hfP: number;
   /** hind near / far leg: hip, knee */
   hnH: number;
   hnK: number;
@@ -49,8 +56,9 @@ export interface Pose {
 
 export type PoseKey = keyof Pose;
 export const POSE_KEYS: PoseKey[] = [
-  'x', 'y', 'bodyRot', 'bodyY', 'bodySX', 'headRot', 'headX', 'headY', 'earFar', 'earNear', 'eye', 'pupilX', 'pupilY', 'pupilW',
-  'mouth', 'tongue', 'fnS', 'fnE', 'fnL', 'ffS', 'ffE', 'ffL', 'hnH', 'hnK', 'hfH', 'hfK', 'tail0', 'tailCurl', 'tailWave', 'tailPhase',
+  'x', 'y', 'bodyRot', 'bodyY', 'bodySX', 'bodySY', 'headRot', 'headX', 'headY', 'earFar', 'earNear', 'eye', 'pupilX', 'pupilY', 'pupilW',
+  'mouth', 'tongue', 'fnS', 'fnE', 'fnL', 'ffS', 'ffE', 'ffL', 'hnH', 'hnK', 'hfH', 'hfK', 'fnP', 'ffP', 'hnP', 'hfP',
+  'tail0', 'tailCurl', 'tailWave', 'tailPhase',
 ];
 
 export const HIP = { x: 70, y: 100 };
@@ -59,36 +67,37 @@ export const FRONT_NEAR = { x: 136, y: 100 };
 export const FRONT_FAR = { x: 126, y: 98 };
 export const HIND_NEAR = { x: 74, y: 98 };
 export const HIND_FAR = { x: 66, y: 96 };
-export const TAIL_BASE = { x: 52, y: 86 };
+export const TAIL_BASE = { x: 57, y: 88 };
 export const UPPER = 16;
 export const LOWER = 16;
 export const TAIL_SEGMENTS = 9;
 export const TAIL_SEG_LEN = 8.5;
 
 const base: Pose = {
-  x: 0, y: 0, bodyRot: 0, bodyY: 0, bodySX: 1, headRot: 0, headX: 0, headY: 0, earFar: 0, earNear: 0,
+  x: 0, y: 0, bodyRot: 0, bodyY: 0, bodySX: 1, bodySY: 1, headRot: 0, headX: 0, headY: 0, earFar: 0, earNear: 0,
   eye: 1, pupilX: 0, pupilY: 0, pupilW: 1.4, mouth: 0, tongue: 0,
   fnS: 4, fnE: -4, fnL: 1, ffS: -5, ffE: 3, ffL: 1, hnH: -4, hnK: 10, hfH: 6, hfK: 4,
+  fnP: 0, ffP: 2, hnP: -6, hfP: -10,
   tail0: -118, tailCurl: 9, tailWave: 0, tailPhase: 0,
 };
 
 const loaf: Pose = {
-  ...base, bodyY: 25, headY: 3, headRot: 4,
-  fnS: -82, fnE: 0, fnL: 0.62, ffS: -80, ffE: 0, ffL: 0.58,
-  hnH: -78, hnK: 50, hfH: -74, hfK: 50,
+  ...base, bodyY: 23, headY: 3, headRot: 4,
+  fnS: -82, fnE: 74, fnL: 0.43, fnP: 8, ffS: -80, ffE: 76, ffL: 0.4, ffP: 4,
+  hnH: -82, hnK: 42, hnP: 40, hfH: -78, hfK: 40, hfP: 38,
   tail0: 150, tailCurl: -30, pupilW: 1.8,
 };
 
 export const POSES = {
   stand: base,
   sit: {
-    ...base, bodyRot: -30, bodyY: 14, headRot: 26, headX: -2,
-    fnS: 30, fnE: 0, fnL: 1.42, ffS: 32, ffE: -2, ffL: 1.4,
-    hnH: -62, hnK: 108, hfH: -58, hfK: 104,
+    ...base, bodyRot: -27, bodyY: 16, headRot: 25, headX: -3,
+    fnS: 29, fnE: -2, fnL: 1.43, ffS: 31, ffE: -4, ffL: 1.31,
+    hnH: -49, hnK: 81, hnP: -5, hfH: -49, hfK: 81, hfP: -5,
     tail0: 112, tailCurl: -15, pupilW: 1.5,
   } as Pose,
   loaf,
-  sphinx: { ...loaf, fnL: 1, ffL: 0.95, fnS: -84, ffS: -82, headRot: -4, headY: -2 } as Pose,
+  sphinx: { ...loaf, fnL: 0.92, ffL: 0.89, fnS: -83, ffS: -84, fnE: 38, ffE: 39, fnP: 45, ffP: 45, headRot: -4, headY: -2 } as Pose,
   sleep: {
     ...loaf, headRot: 26, headY: 13, headX: -4, eye: 0, earFar: -10, earNear: 10,
     tail0: 156, tailCurl: -29, pupilW: 2,
@@ -98,11 +107,17 @@ export const POSES = {
 
 export type PoseName = keyof typeof POSES;
 
+export function poseDelta(key: PoseKey, from: number, to: number): number {
+  const delta = to - from;
+  // Tail headings share the same direction on either side of ±180°.
+  return key === 'tail0' ? delta - Math.round(delta / 360) * 360 : delta;
+}
+
 export function blend(a: Pose, b: Partial<Pose>, t: number): Pose {
   const out = { ...a };
   for (const k of POSE_KEYS) {
     const v = b[k];
-    if (v !== undefined) out[k] = a[k] + (v - a[k]) * t;
+    if (v !== undefined) out[k] = a[k] + poseDelta(k, a[k], v) * t;
   }
   return out;
 }
@@ -136,29 +151,70 @@ export function smoothPath(pts: [number, number][]): string {
 
 export interface RigParts {
   root: SVGGElement;
+  shadow: SVGGElement;
   body: SVGGElement;
+  torso: SVGGElement;
   head: SVGGElement;
   earFar: SVGGElement;
   earNear: SVGGElement;
   eyes: SVGGElement[];
   pupils: SVGElement[];
-  eyesClosed: SVGGElement;
   mouthOpen: SVGGElement;
-  mouthClosed: SVGElement;
   tongue: SVGGElement;
-  legs: Record<'fn' | 'ff' | 'hn' | 'hf', { top: SVGGElement; upper: SVGElement; lower: SVGGElement; lowerShape: SVGElement }>;
-  tail: { shape: SVGPathElement; fur: SVGPathElement | null; rings: SVGPathElement | null };
+  legs: Record<'fn' | 'ff' | 'hn' | 'hf', { top: SVGGElement; shape: SVGPathElement; paw: SVGGElement; mesh?: string }>;
+  tail: { shape: SVGPathElement; volume: SVGPathElement; fur: SVGPathElement | null; rings: SVGPathElement | null };
 }
 
 const f = (n: number) => (Math.round(n * 100) / 100).toString();
 
+/** The paw subpath overlaps the wrist with the same winding and fur fill. */
+export const pawOutline = (point: (x: number, y: number) => string): string =>
+  `M${point(-4.2, -4.5)} C${point(-4.8, -2.3)} ${point(-5.9, 0.8)} ${point(-6.1, 3)}`
+  + ` C${point(-6.4, 5.7)} ${point(-3.7, 7.1)} ${point(1.2, 7)}`
+  + ` C${point(4.7, 7.1)} ${point(8.8, 6.6)} ${point(9.5, 4.4)}`
+  + ` C${point(10.1, 2)} ${point(9.6, -0.2)} ${point(7.3, -1.2)}`
+  + ` C${point(5.8, -1.9)} ${point(4.1, -2.6)} ${point(2.8, -3.6)}`
+  + ` C${point(0.9, -4.2)} ${point(-2.6, -5.2)} ${point(-4.2, -4.5)} Z`;
+
+function limbOutline(front: boolean, elbow: number, length: number, pawAngle: number): { outline: string; wristX: number; wristY: number } {
+  const bend = elbow * Math.PI / 180;
+  const ankle = pawAngle * Math.PI / 180;
+  const a = UPPER * length;
+  const b = LOWER * length;
+  const sin = Math.sin(bend);
+  const cos = Math.cos(bend);
+  const wristX = -sin * b;
+  const wristY = a + cos * b;
+  const upperWidth = front ? 8.2 : 14.1;
+  const elbowWidth = front ? 5 : 5.8;
+  const wristWidth = front ? 4.05 : 4.5;
+  const jointX = Math.cos(bend / 2) * elbowWidth;
+  const jointY = Math.sin(bend / 2) * elbowWidth;
+  const point = (x: number, y: number) => `${f(x)} ${f(y)}`;
+  const end = (side: number) => point(wristX - sin * 1.6 + side * cos * wristWidth, wristY + cos * 1.6 + side * sin * wristWidth);
+  const calf = (side: number) => point(wristX * 0.53 + side * cos * 4.3, a + (wristY - a) * 0.53 + side * sin * 4.3);
+  const cap = front ? -12 : -16;
+  const leg = `M${point(-upperWidth * 0.71, cap)} C${point(-upperWidth, -6)} ${point(-upperWidth, a * 0.38)} ${point(-jointX, a - jointY)}`
+    + ` Q${calf(-1)} ${end(-1)} L${end(1)} Q${calf(1)} ${point(jointX, a + jointY)}`
+    + ` C${point(upperWidth * 0.69, a * 0.39)} ${point(upperWidth * 1.16, -7)} ${point(upperWidth * 0.54, cap)}`
+    + ` Q${point(-upperWidth * 0.12, cap - 7)} ${point(-upperWidth * 0.71, cap)} Z`;
+  const pa = Math.cos(ankle);
+  const pb = Math.sin(ankle);
+  const foot = pawOutline((x, y) => point(wristX + x * pa - y * pb, wristY + x * pb + y * pa));
+  return { outline: leg + foot, wristX, wristY };
+}
+
 /** Write a pose into the rig's SVG attributes. */
 export function applyPose(parts: RigParts, p: Pose): void {
   parts.root.setAttribute('transform', `translate(${f(p.x)} ${f(p.y)})`);
+  const height = Math.max(0, -p.y - 1);
+  parts.shadow.setAttribute('transform', `translate(${f(p.x)} 0)`);
+  parts.shadow.setAttribute('opacity', f(1 / (1 + height * 0.027)));
   parts.body.setAttribute(
     'transform',
     `translate(0 ${f(p.bodyY)}) rotate(${f(p.bodyRot)} ${HIP.x} ${HIP.y}) translate(${HIP.x} ${HIP.y}) scale(${f(p.bodySX)} 1) translate(${-HIP.x} ${-HIP.y})`,
   );
+  parts.torso.setAttribute('transform', `translate(0 110) scale(1 ${f(p.bodySY)}) translate(0 -110)`);
   parts.head.setAttribute('transform', `translate(${f(NECK.x + p.headX)} ${f(NECK.y + p.headY)}) rotate(${f(p.headRot)})`);
   parts.earFar.setAttribute('transform', `rotate(${f(p.earFar)} 8 -30)`);
   parts.earNear.setAttribute('transform', `rotate(${f(p.earNear)} 33 -30)`);
@@ -166,32 +222,33 @@ export function applyPose(parts: RigParts, p: Pose): void {
   parts.eyes.forEach((e, i) => e.setAttribute('transform', `translate(${i === 0 ? 12 : 29} -16) scale(1 ${f(eye)})`));
   parts.pupils.forEach((pu) => pu.setAttribute('transform', `translate(${f(p.pupilX * 1.6)} ${f(p.pupilY * 1.2)}) scale(${f(p.pupilW)} 1)`));
   const shut = Math.max(0, Math.min(1, (0.3 - p.eye) / 0.25));
-  parts.eyesClosed.setAttribute('opacity', f(shut));
   parts.eyes.forEach((e) => e.setAttribute('opacity', f(1 - shut)));
   const m = Math.max(0, Math.min(1, p.mouth));
   parts.mouthOpen.setAttribute('transform', `translate(22 -2) scale(1 ${f(Math.max(0.01, m))})`);
   parts.mouthOpen.setAttribute('opacity', m > 0.04 ? '1' : '0');
-  parts.mouthClosed.setAttribute('opacity', m > 0.25 ? '0' : '1');
   const t = Math.max(0, Math.min(1, p.tongue));
   parts.tongue.setAttribute('transform', `translate(25 -1) rotate(20) scale(${f(0.2 + t * 0.8)})`);
   parts.tongue.setAttribute('opacity', t > 0.05 ? '1' : '0');
 
-  const leg = (k: 'fn' | 'ff' | 'hn' | 'hf', px: number, py: number, s: number, e: number, l: number) => {
-    const L = parts.legs[k];
-    L.top.setAttribute('transform', `translate(${px} ${py}) rotate(${f(s)})`);
-    L.upper.setAttribute('transform', `scale(1 ${f(l)})`);
-    L.lower.setAttribute('transform', `translate(0 ${f(UPPER * l)}) rotate(${f(e)})`);
-    L.lowerShape.setAttribute('transform', `scale(1 ${f(l)})`);
-    const paw = L.lower.lastElementChild;
-    paw?.setAttribute('transform', `translate(0 ${f(LOWER * l)})`);
+  const leg = (k: 'fn' | 'ff' | 'hn' | 'hf', px: number, py: number, s: number, e: number, l: number, a: number) => {
+    const limb = parts.legs[k];
+    const pivot = `translate(${px} ${py}) rotate(${f(s)})`;
+    if (limb.top.getAttribute('transform') !== pivot) limb.top.setAttribute('transform', pivot);
+    const mesh = `${f(e)} ${l.toFixed(3)} ${f(a)}`;
+    if (mesh === limb.mesh) return;
+    const skin = limbOutline(k === 'fn' || k === 'ff', e, l, e + a);
+    limb.shape.setAttribute('d', skin.outline);
+    limb.paw.setAttribute('transform', `translate(${f(skin.wristX)} ${f(skin.wristY)}) rotate(${f(e + a)})`);
+    limb.mesh = mesh;
   };
-  leg('fn', FRONT_NEAR.x, FRONT_NEAR.y, p.fnS, p.fnE, p.fnL);
-  leg('ff', FRONT_FAR.x, FRONT_FAR.y, p.ffS, p.ffE, p.ffL);
-  leg('hn', HIND_NEAR.x, HIND_NEAR.y, p.hnH, p.hnK, 1);
-  leg('hf', HIND_FAR.x, HIND_FAR.y, p.hfH, p.hfK, 1);
+  leg('fn', FRONT_NEAR.x, FRONT_NEAR.y, p.fnS, p.fnE, p.fnL, p.fnP);
+  leg('ff', FRONT_FAR.x, FRONT_FAR.y, p.ffS, p.ffE, p.ffL, p.ffP);
+  leg('hn', HIND_NEAR.x, HIND_NEAR.y, p.hnH, p.hnK, 1, p.hnP);
+  leg('hf', HIND_FAR.x, HIND_FAR.y, p.hfH, p.hfK, 1, p.hfP);
 
   const t2 = tailGeometry(tailPoints(p));
   parts.tail.shape.setAttribute('d', t2.outline);
+  parts.tail.volume.setAttribute('d', t2.outline);
   parts.tail.fur?.setAttribute('d', t2.fur);
   parts.tail.rings?.setAttribute('d', t2.rings);
 }
@@ -231,10 +288,10 @@ export function tailGeometry(pts: [number, number][]): { outline: string; fur: s
     for (const [side, sgn] of [[left, 1], [right, -1]] as const) {
       const q = side[i];
       const nx = norms[i][0] * sgn, ny = norms[i][1] * sgn;
-      fur += `M${f(q[0])} ${f(q[1])}l${f(nx * 2.2 - dirs[i][0] * 2.6)} ${f(ny * 2.2 - dirs[i][1] * 2.6)}`;
+      fur += `M${f(q[0])} ${f(q[1])}l${f(nx * 0.95 + dirs[i][0] * 1.9)} ${f(ny * 0.95 + dirs[i][1] * 1.9)}`;
     }
   }
-  fur += `M${f(tip[0])} ${f(tip[1])}l${f(dirs[n][0] * 2.4)} ${f(dirs[n][1] * 2.4)}`;
+  fur += `M${f(tip[0])} ${f(tip[1])}l${f(dirs[n][0] * 1.25)} ${f(dirs[n][1] * 1.25)}`;
   let rings = '';
   for (let i = 2; i <= n; i += 1.5) {
     const k = Math.floor(i);

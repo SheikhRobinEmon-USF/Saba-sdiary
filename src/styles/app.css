@@ -668,7 +668,6 @@ textarea {
 .cat svg {
   display: block;
   overflow: visible;
-  filter: drop-shadow(0 1px 0 rgb(255 248 235 / 0.35));
 }
 /* only the painted cat takes taps — never the empty box around her */
 .cat svg g {
@@ -806,22 +805,6 @@ textarea {
   height: 44px;
   transform-origin: 22px 22px;
   will-change: transform;
-}
-.house-eyes {
-  transform-box: view-box;
-  transform-origin: 66px 88px;
-  animation: house-blink 4.6s ease-in-out infinite;
-}
-@keyframes house-blink {
-  0%,
-  44%,
-  50%,
-  100% {
-    transform: scaleY(1);
-  }
-  47% {
-    transform: scaleY(0.1);
-  }
 }
 .toy-aquarium {
   width: 176px;

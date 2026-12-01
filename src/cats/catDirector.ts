@@ -9,9 +9,8 @@
  * played with a toy themselves.
  *
  * Motion: keyframes set a *target* pose; every joint follows its target
- * through a critically damped spring, so movement never snaps or stops dead
- * between keyframes. Walks accelerate and slow down, legs move with the
- * distance actually covered (no skating), and turning around is animated.
+ * through a critically damped spring. Walking and running use distinct
+ * footfall patterns driven by distance, with the paws planted during stance.
  *
  * Behaviours modelled on real cats: sleeping curled up, loafing, slow
  * "cat-kiss" blinks, kneading, paw licking and face washing, yawning,
@@ -21,8 +20,8 @@
  * eating from the bowl and asking for more, greeting each other with a
  * nuzzle, grooming each other and curling up together.
  */
-import { GALLERY } from './catActions';
-import { POSES, POSE_KEYS, blend, type Pose } from './catRig';
+import { GAIT_JOINTS, GALLERY, RUN, WALK, applyGait } from './catActions';
+import { FRONT_FAR, FRONT_NEAR, POSES, POSE_KEYS, blend, poseDelta, type Pose } from './catRig';
 
 export type Posture = 'sleep' | 'loaf' | 'sphinx' | 'sit' | 'stand';
 export type Place = 'house' | 'box' | null;
@@ -102,13 +101,15 @@ type Ease = (t: number) => number;
 const inOut: Ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 const out: Ease = (t) => 1 - Math.pow(1 - t, 3);
 const inQ: Ease = (t) => t * t;
+const outQ: Ease = (t) => 1 - (1 - t) * (1 - t);
+const linear: Ease = (t) => t;
 
 type Step =
   | { kind: 'tween'; to: Partial<Pose>; dur: number; ease?: Ease }
   | { kind: 'wait'; dur: number }
   | { kind: 'call'; fn: () => void }
   | { kind: 'walk'; toX: number | (() => number); run?: boolean; until?: () => boolean }
-  | { kind: 'slide'; toX: number; dur: number; to: Partial<Pose>; ease?: Ease }
+  | { kind: 'slide'; toX: number; dur: number; to: Partial<Pose>; ease?: Ease; xEase?: Ease }
   | { kind: 'until'; test: () => boolean; max: number };
 
 const tw = (to: Partial<Pose>, dur: number, ease?: Ease): Step => ({ kind: 'tween', to, dur, ease });
@@ -130,6 +131,10 @@ const key = (name: keyof typeof GALLERY, extra: Partial<Pose> = {}): Partial<Pos
 
 const TYPING_CALM_MS = 6000;
 const BOX_FLOOR = -7;
+const FULL_TURN = 2 * Math.PI;
+const WALK_SPEED = 0.085;
+const RUN_SPEED = 0.19;
+const walkingSpeed = (c: Cat, run: boolean) => (run ? RUN_SPEED : WALK_SPEED) * (c.rascal ? 1.35 : 1);
 
 class Cat {
   pose: Pose;
@@ -147,7 +152,8 @@ class Cat {
   from: Pose;
   fromX = 0;
   action = 'resting';
-  walkPhase = 0;
+  walkPhase = Math.random();
+  gaitStrength = 0;
   blinkIn = rnd(2000, 5000);
   blinkT = -1;
   flick = 0;
@@ -250,6 +256,8 @@ export class CatDirector {
         this.leave(c);
         c.steps = [];
         c.cur = null;
+        c.vx = 0;
+        c.gaitStrength = 0;
         c.pose = { ...POSES[c.posture === 'sleep' ? 'sleep' : 'loaf'] };
         this.render(c, 0, true);
       }
@@ -261,6 +269,8 @@ export class CatDirector {
     const lane = this.env.lane();
     for (const c of this.cats) {
       if (c.cur?.kind === 'walk' || c.cur?.kind === 'slide') c.cur = null;
+      c.vx = 0;
+      c.gaitStrength = 0;
       if (c.inside === 'house' && lane.house !== null) c.x = lane.house;
       else if (c.inside === 'box' && lane.box !== null) c.x = lane.box;
       else if (c.inside) this.leave(c);
@@ -531,9 +541,15 @@ export class CatDirector {
       const used = Math.min(budget, dur - c.t);
       c.t += used;
       budget -= used;
-      const e = s.kind === 'wait' ? 1 : (s.ease ?? inOut)(dur > 0 ? Math.min(1, c.t / dur) : 1);
+      const progress = dur > 0 ? Math.min(1, c.t / dur) : 1;
+      const e = s.kind === 'wait' ? 1 : (s.ease ?? inOut)(progress);
       if (s.kind === 'tween' || s.kind === 'slide') c.pose = blend(c.from, s.to, e);
-      if (s.kind === 'slide') c.x = c.fromX + (s.toX - c.fromX) * e;
+      if (s.kind === 'slide') {
+        c.x = c.fromX + (s.toX - c.fromX) * (s.xEase ? s.xEase(progress) : e);
+        // The jump itself follows the arc without a spring's lag at touchdown.
+        c.disp.y = c.pose.y;
+        c.vel.y = 0;
+      }
       if (c.t >= dur) {
         c.cur = null;
         c.from = { ...c.pose };
@@ -546,41 +562,54 @@ export class CatDirector {
     const lane = this.env.lane();
     const target = clamp(typeof s.toX === 'function' ? s.toX() : s.toX, lane.min, lane.max);
     const dist = target - c.x;
-    const vmax = (s.run ? 0.19 : 0.085) * lane.scale * (c.rascal ? 1.35 : 1);
+    const vmax = walkingSpeed(c, !!s.run) * lane.scale;
     const acc = (s.run ? 0.0009 : 0.0004) * lane.scale;
-    if (Math.abs(dist) > 3) c.facing = dist > 0 ? 1 : -1;
+    if (Math.abs(dist) > 3 * lane.scale) c.facing = dist > 0 ? 1 : -1;
+    if (c.facingVis * c.facing < 0.82) {
+      c.vx = 0;
+      c.gaitStrength = 0;
+      c.pose = { ...POSES.stand, bodyY: 2, headRot: -4, earNear: 6 };
+      return false;
+    }
+
     const stop = Math.sqrt(2 * acc * Math.abs(dist));
     c.vx = Math.min(vmax, c.vx + acc * dt, stop);
     const move = Math.min(Math.abs(dist), c.vx * dt);
     c.x += Math.sign(dist) * move;
-    // legs follow distance covered, so feet never skate
-    const stride = 54 * lane.scale;
+    const gait = s.run ? RUN : WALK;
     const before = c.walkPhase;
-    c.walkPhase += (move / stride) * Math.PI * 2;
-    if (Math.floor(before / Math.PI) !== Math.floor(c.walkPhase / Math.PI)) this.world.pawPrint(c.x + c.facing * 26 * lane.scale, c.facing);
-    const amp = clamp(c.vx / (0.085 * lane.scale * (c.rascal ? 1.35 : 1)), 0, 1.25);
-    const ph = c.walkPhase;
-    const A = 23 * amp;
-    const lift = (v: number) => Math.max(0, v) * 32 * amp;
-    Object.assign(c.pose, POSES.stand, {
-      fnS: 4 + A * Math.sin(ph),
-      fnE: -4 + lift(-Math.cos(ph)),
-      ffS: -5 + A * Math.sin(ph + Math.PI),
-      ffE: 3 + lift(Math.cos(ph)),
-      hnH: -4 + A * 0.9 * Math.sin(ph + Math.PI),
-      hnK: 10 + lift(Math.cos(ph)) * 0.8,
-      hfH: 6 + A * 0.9 * Math.sin(ph),
-      hfK: 4 + lift(-Math.cos(ph)) * 0.8,
-      bodyY: -1.4 * Math.abs(Math.sin(ph)) * amp,
-      headY: 1.1 * Math.abs(Math.cos(ph)) * amp,
-      headRot: s.run ? -6 : -2,
-      tail0: s.run ? -150 : -104,
-      tailCurl: s.run ? 4 : 11,
-      pupilW: s.run ? 2.4 : 1.4,
-      bodyRot: s.run ? 3 : 0,
-    });
+    const after = before + move / (gait.stride * lane.scale);
+    c.walkPhase = after % 1;
+    c.gaitStrength = Math.min(1, c.vx / (vmax * 0.62));
+    const strength = c.gaitStrength;
+    for (const [contact, joint] of [[gait.contact.fn, FRONT_NEAR], [gait.contact.ff, FRONT_FAR]] as const) {
+      const touchdown = Math.floor(after - contact) + contact;
+      if (touchdown <= before || strength < 0.5) continue;
+      const offset = joint.x - 110 + (gait.stance / 2 - (after - touchdown)) * gait.stride * strength;
+      this.world.pawPrint(c.x + c.facing * offset * lane.scale, c.facing);
+    }
+
+    const wave = c.walkPhase * FULL_TURN;
+    const pitch = (s.run ? 2.1 * Math.sin(wave - 0.4) : 0.8 * Math.sin(2 * wave)) * strength;
+    const weight = (6.5 + (s.run ? 1.7 * Math.cos(wave - 1.6) : 0.7 * Math.cos(2 * wave))) * strength;
+    c.pose = {
+      ...POSES.stand,
+      bodyY: weight,
+      bodyRot: pitch,
+      bodySX: 1 + (s.run ? Math.sin(wave) * 0.025 * strength : 0),
+      headY: -0.52 * weight,
+      headRot: -pitch + (s.run ? 2 : 0) * strength,
+      earFar: (s.run ? 6 : 1) * strength,
+      earNear: (s.run ? -10 : -2) * strength,
+      tail0: POSES.stand.tail0 + (s.run ? -32 : 10) * strength,
+      tailCurl: POSES.stand.tailCurl + (s.run ? -6 : 0) * strength,
+      pupilW: POSES.stand.pupilW + (s.run ? 0.9 : 0) * strength,
+    };
     const done = s.until ? s.until() : Math.abs(target - c.x) < 0.6 && c.vx < 0.02;
-    if (done) c.vx = 0;
+    if (done) {
+      c.vx = 0;
+      c.gaitStrength = 0;
+    }
     return done;
   }
 
@@ -589,48 +618,59 @@ export class CatDirector {
    * then breathing, blinks, tail sway and gaze are layered on top.
    */
   private render(c: Cat, dt: number, snap = false): void {
+    const locomotion = c.cur?.kind === 'walk' && c.gaitStrength > 0 ? c.cur : null;
     if (snap) {
       c.disp = { ...c.pose };
       c.vel = {};
       c.facingVis = c.facing;
+      c.facingVel = 0;
     } else if (dt > 0) {
-      const walking = c.cur?.kind === 'walk';
-      const w = walking ? 34 : 15;
+      const w = locomotion ? 34 : 15;
       const n = Math.ceil(dt / 12);
       const h = dt / n / 1000;
       for (let i = 0; i < n; i++) {
         for (const k of POSE_KEYS) {
+          if (locomotion && GAIT_JOINTS.has(k)) continue;
           const x = c.disp[k];
           const v = c.vel[k] ?? 0;
-          const a = w * w * (c.pose[k] - x) - 2 * w * v;
+          const a = w * w * poseDelta(k, x, c.pose[k]) - 2 * w * v;
           const nv = v + a * h;
           c.vel[k] = nv;
           c.disp[k] = x + nv * h;
         }
-        const fa = 13 * 13 * (c.facing - c.facingVis) - 2 * 13 * c.facingVel;
+        const fa = 17 * 17 * (c.facing - c.facingVis) - 2 * 17 * c.facingVel;
         c.facingVel += fa * h;
         c.facingVis += c.facingVel * h;
       }
+    }
+    if (locomotion) {
+      applyGait(c.disp, locomotion.run ? RUN : WALK, c.walkPhase, c.gaitStrength);
+      for (const k of GAIT_JOINTS) c.vel[k] = 0;
     }
     const p = { ...c.disp };
     c.breathT += dt;
     c.tailT += dt;
     const sleeping = c.posture === 'sleep' && c.pose.eye < 0.2;
-    p.bodySX += Math.sin(c.breathT / (sleeping ? 900 : 700)) * (sleeping ? 0.012 : 0.006);
-    p.tailWave += (sleeping ? 2.5 : c.posture === 'stand' ? 7 : 4.5) + c.flick;
-    p.tailPhase += c.tailT / (sleeping ? 1400 : 900);
-    c.flick = Math.max(0, c.flick - dt * 0.012);
-    if (!sleeping && p.eye > 0.6 && c.cur?.kind !== 'tween') {
+    const breath = Math.sin(c.breathT / (sleeping ? 610 : 495));
+    if (!this.reduced) {
+      p.bodySY += breath * (sleeping ? 0.029 : locomotion ? 0.006 : 0.017);
+      p.headY -= sleeping ? breath * 0.28 : 0;
+      p.tailWave += (sleeping ? 0.4 : locomotion ? 4.4 : 2.2) + c.flick;
+      p.tailPhase += c.tailT / (sleeping ? 1600 : 690);
+    }
+    c.flick *= Math.exp(-dt / 650);
+    if (!sleeping && p.eye > 0.6 && c.cur?.kind !== 'tween' && c.blinkT < 0) {
       c.blinkIn -= dt;
-      if (c.blinkIn <= 0 && c.blinkT < 0) c.blinkT = 0;
-      if (c.blinkT >= 0) {
-        c.blinkT += dt;
-        const b = c.blinkT / 180;
-        p.eye *= b < 1 ? 1 - Math.sin(Math.PI * b) * 0.95 : 1;
-        if (b >= 1) {
-          c.blinkT = -1;
-          c.blinkIn = rnd(2600, 6500);
-        }
+      if (c.blinkIn <= 0) c.blinkT = 0;
+    }
+    if (c.blinkT >= 0) {
+      c.blinkT += dt;
+      const t = c.blinkT;
+      const lid = t < 65 ? 1 - outQ(t / 65) : inOut(clamp((t - 95) / 135, 0, 1));
+      p.eye *= 0.05 + 0.95 * lid;
+      if (t >= 230) {
+        c.blinkT = -1;
+        c.blinkIn = rnd(3200, 8200);
       }
     }
     // eyes (and a little head turn) follow the quill — or the rolling yarn
@@ -655,15 +695,15 @@ export class CatDirector {
         gh = clamp((dy / m) * 7 - (dx < 0 ? 4 : 0), -7, 7);
       }
     }
-    const k = Math.min(1, dt / 220);
+    const k = 1 - Math.exp(-dt / 160);
     c.gazeX += (gx - c.gazeX) * k;
     c.gazeY += (gy - c.gazeY) * k;
     c.gazeHead += (gh - c.gazeHead) * k;
     p.pupilX += c.gazeX;
     p.pupilY += c.gazeY;
-    p.headRot += c.gazeHead;
+    p.headRot += c.gazeHead * (locomotion ? 0.35 : 1);
     c.view.apply(p);
-    c.view.place(c.x, Math.abs(c.facingVis) < 0.12 ? Math.sign(c.facingVis || 1) * 0.12 : c.facingVis);
+    c.view.place(c.x, Math.sign(c.facingVis || c.facing) * Math.max(0.22, Math.abs(c.facingVis)));
   }
 
   // --------------------------------------------------------- behaviour
@@ -680,6 +720,7 @@ export class CatDirector {
     c.steps = [];
     c.cur = null;
     c.vx = 0;
+    c.gaitStrength = 0;
     c.watch = null;
     if (this.chaser === c) this.chaser = null;
   }
@@ -720,7 +761,7 @@ export class CatDirector {
   }
 
   private slowBlink(): Step[] {
-    return [tw({ eye: 0.12, pupilW: 2 }, 650), wait(420), tw({ eye: 1, pupilW: 1.6 }, 520)];
+    return [tw({ eye: 0.06, pupilW: 1.9 }, 470), wait(230), tw({ eye: 1, pupilW: 1.6 }, 620)];
   }
 
   private meowSteps(c: Cat): Step[] {
@@ -761,8 +802,12 @@ export class CatDirector {
   }
 
   private kneadSteps(c: Cat): Step[] {
-    const s: Step[] = [...this.go(c, 'sphinx', 600), tw({ eye: 0.35, pupilW: 2 }, 400)];
-    for (let i = 0; i < 6; i++) s.push(tw({ fnS: -58, fnE: 34, ffS: -84, ffE: 0 }, 260), tw({ fnS: -84, fnE: 0, ffS: -60, ffE: 30 }, 260));
+    const s: Step[] = [...this.go(c, 'sphinx', 600), tw({ eye: 0.45, pupilW: 1.9, headRot: 1 }, 360)];
+    const near = { fnS: -76, fnE: 1, fnP: 75, ffS: -101, ffE: 20, ffP: 60 };
+    const far = { fnS: -102, fnE: 22, fnP: 58, ffS: -76, ffE: 3, ffP: 73 };
+    for (let i = 0; i < 5; i++) {
+      s.push(tw(near, 245), wait(65), tw(far, 245), wait(65));
+    }
     s.push(tw({ ...POSES.sphinx, eye: 0.5 }, 500));
     return s;
   }
@@ -774,22 +819,32 @@ export class CatDirector {
   private yawnNow(c: Cat): Step[] {
     const base = c.posture === 'sit' ? POSES.sit : c.posture === 'stand' ? POSES.stand : POSES.sphinx;
     return [
-      tw({ headRot: base.headRot - 12, mouth: 1, eye: 0.08, earFar: -14, earNear: 14, tongue: 0 }, 700),
-      wait(650),
-      tw({ headRot: base.headRot, mouth: 0, eye: 0.85, earFar: 0, earNear: 0 }, 560),
+      tw({ headRot: base.headRot - 5, mouth: 0.2, eye: 0.5, tongue: 0 }, 230),
+      tw({ headRot: base.headRot - 13, headY: base.headY - 1.3, mouth: 1, eye: 0.06, earFar: -9, earNear: 12 }, 390),
+      wait(260),
+      tw({ mouth: 0.28, headRot: base.headRot + 2, headY: base.headY, earFar: 0, earNear: 3 }, 210, out),
+      tw({ headRot: base.headRot, mouth: 0, eye: 0.9, earNear: 0 }, 330),
     ];
   }
 
   private pounceSteps(c: Cat, onLand?: () => void): Step[] {
     const lane = this.env.lane();
-    const up: Extract<Step, { kind: 'slide' }> = { kind: 'slide', toX: 0, dur: 260, to: { ...POSES.stand, y: -26, bodyRot: -12, fnS: -40, ffS: -30, hnH: 30, hfH: 26 }, ease: out };
-    const down: Extract<Step, { kind: 'slide' }> = { kind: 'slide', toX: 0, dur: 230, to: { ...POSES.crouch, y: 0 }, ease: inQ };
+    const up: Extract<Step, { kind: 'slide' }> = {
+      kind: 'slide', toX: 0, dur: 190, ease: outQ, xEase: linear,
+      to: { ...POSES.stand, y: -26, bodyRot: -8, bodySX: 1.035, fnS: -40, ffS: -31, fnP: 15, ffP: 11, hnH: 30, hfH: 26, tail0: -165 },
+    };
+    const down: Extract<Step, { kind: 'slide' }> = {
+      kind: 'slide', toX: 0, dur: 190, ease: inQ, xEase: linear,
+      to: { ...POSES.crouch, y: 0, bodyY: 7, bodyRot: 7, bodySX: 0.975, tail0: 163 },
+    };
     const s: Step[] = [...this.go(c, 'stand', 400), tw(POSES.crouch, 520)];
-    for (let i = 0; i < 4; i++) s.push(tw({ bodyRot: 8, x: -1.5 }, 110), tw({ bodyRot: 2, x: 1.5 }, 110));
     s.push(
+      tw({ bodyRot: 7, bodyY: 11.5, x: -1.5, tailWave: 4 }, 130),
+      tw({ bodyRot: 3, bodyY: 10, x: 1, tailWave: 2 }, 110),
+      tw({ bodyRot: 8, bodyY: 12, x: -2, tailWave: 0 }, 95),
       call(() => {
         const land = clamp(c.x + 34 * c.facing * lane.scale, lane.min, lane.max);
-        up.toX = c.x + (land - c.x) * 0.6;
+        up.toX = (c.x + land) / 2;
         down.toX = land;
       }),
       up,
@@ -935,8 +990,8 @@ export class CatDirector {
         this.world.setBox(c.index);
       }),
       this.label(c, 'hopping into the box — if it fits, she sits'),
-      { kind: 'slide', toX: (approach + box) / 2, dur: 260, to: { ...POSES.stand, y: -40, bodyRot: -10, fnS: -30, ffS: -26, hnH: 24, hfH: 20 }, ease: out },
-      { kind: 'slide', toX: box, dur: 260, to: { ...POSES.sit, y: BOX_FLOOR }, ease: inQ },
+      { kind: 'slide', toX: (approach + box) / 2, dur: 260, to: { ...POSES.stand, y: -40, bodyRot: -10, fnS: -30, ffS: -26, hnH: 24, hfH: 20 }, ease: outQ, xEase: linear },
+      { kind: 'slide', toX: box, dur: 260, to: { ...POSES.sit, y: BOX_FLOOR }, ease: inQ, xEase: linear },
       call(() => {
         c.inside = 'box';
         this.setPosture(c, 'sit');
@@ -961,8 +1016,8 @@ export class CatDirector {
       tw({ ...POSES.sit, y: BOX_FLOOR, eye: 1 }, 500),
       call(() => (c.facing = dir > 0 ? 1 : -1)),
       tw({ ...POSES.crouch, y: BOX_FLOOR }, 380),
-      { kind: 'slide', toX: (box + landX) / 2, dur: 260, to: { ...POSES.stand, y: -40, bodyRot: -10, fnS: -30, ffS: -26, hnH: 24, hfH: 20 }, ease: out },
-      { kind: 'slide', toX: landX, dur: 260, to: { ...POSES.crouch, y: 0 }, ease: inQ },
+      { kind: 'slide', toX: (box + landX) / 2, dur: 260, to: { ...POSES.stand, y: -40, bodyRot: -10, fnS: -30, ffS: -26, hnH: 24, hfH: 20 }, ease: outQ, xEase: linear },
+      { kind: 'slide', toX: landX, dur: 260, to: { ...POSES.crouch, y: 0 }, ease: inQ, xEase: linear },
       call(() => {
         c.inside = null;
         this.boxOwner = null;
@@ -1366,8 +1421,8 @@ export class CatDirector {
       ...this.go(c, 'stand', 300),
       tw({ ...POSES.crouch, pupilW: 2.9, earNear: -12, earFar: 10 }, 260),
       { kind: 'walk', toX: first, run: true },
-      tw({ bodyRot: -8, y: -10 }, 140, out),
-      tw({ bodyRot: 0, y: 0 }, 140),
+      tw({ bodyRot: -5, bodyY: 2, tail0: -127 }, 130, out),
+      tw({ bodyRot: 0, bodyY: 0 }, 150),
       { kind: 'walk', toX: second, run: true },
       { kind: 'walk', toX: lane.homes[c.index], run: true },
       this.label(c, 'acting as if nothing happened'),

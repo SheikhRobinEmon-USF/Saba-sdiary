@@ -27,7 +27,7 @@ const TOY = 0.82;
 type ToyName = 'house' | 'boxBack' | 'boxFront' | 'bowl' | 'yarn' | 'aquarium';
 
 /**
- * The cats' corner of the desk: two cats, a cat house, a cardboard box, a
+ * The cats' corner of the desk: cats, a cat house, a cardboard box, a
  * food bowl and a ball of yarn, all standing on one "lane" along the front
  * edge of the desk. Only painted shapes take pointer input, so the paper
  * stays fully writable; while someone types, the cats keep still.
@@ -97,7 +97,7 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
       let next: Lane;
       if (L.width < 900) {
         const base = Math.max(0.5, Math.min(0.68, L.width / 640));
-        const scale = base * size;
+        const scale = Math.min(base * size, (sr - sl - 10) / (146 * cats.length));
         const t = scale * TOY;
         toyScale.current = t;
         const left = sl + 4;
@@ -112,11 +112,11 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
         const midL = bowl + w('bowl', t) / 2;
         const midR = aquarium - w('aquarium', t) / 2;
         next = {
-          y: tb.top - L.top + 3,
+          y: tb.top - L.top - 4,
           scale,
           min: left + 64 * scale,
           max: right - 64 * scale,
-          homes: spread(left + 64 * scale, right - 64 * scale, 0.08, 0.92),
+          homes: spread(left + 64 * scale, right - 64 * scale, 0.04, 0.96),
           house,
           box,
           bowl,
@@ -137,7 +137,7 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
         const midL = bowl + w('bowl', t) / 2;
         const midR = aquarium - w('aquarium', t) / 2;
         next = {
-          y: tb.top - L.top + 4,
+          y: tb.top - L.top - 6,
           scale,
           min: 66 * scale,
           max: L.width - 66 * scale,

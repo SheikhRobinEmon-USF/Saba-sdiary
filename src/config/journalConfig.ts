@@ -32,7 +32,7 @@ export const journalConfig = {
     signature: 'with love',
   },
   /** How big the cats are drawn (1 = the original size). */
-  catSize: 2,
+  catSize: 1.72,
   /**
    * The cats on the desk. coat: 'tabby' | 'tuxedo' | 'ginger'; persona: 'gentle' | 'sweet' |
    * 'rascal' (quick, naughty, never still for long). Labels are read by screen readers.

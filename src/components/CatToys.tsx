@@ -4,8 +4,13 @@
  * can sit inside), a food bowl and a ball of rose-coloured yarn.
  * Every piece stands on its own ground line at the bottom of its viewBox.
  */
+import CatHead from './CatHead';
+import type { Coat } from './CatCompanion';
+
 const LINE = '#50372d';
 const DARK = '#392a24';
+const HOUSE_DOOR = 'M66 116 C50 104 38 94 38 80 C38 70 45 64 53 64 C59 64 63 67 66 72 C69 67 73 64 79 64 C87 64 94 70 94 80 C94 94 82 104 66 116 Z';
+const ignoreCatPart = () => () => {};
 
 export const TOY_SIZES = {
   house: { w: 132, h: 124 },
@@ -19,8 +24,7 @@ export const TOY_SIZES = {
 export const TANK = { x0: 22, x1: 154, y0: 32, y1: 90 };
 export const FISH_COLOURS = ['#e8a07c', '#d98aa0', '#efc070'];
 
-export function HouseArt({ occupant }: { occupant: 'tabby' | 'tuxedo' | 'ginger' | null }) {
-  const iris = occupant === 'tuxedo' ? '#c9cf7a' : occupant === 'ginger' ? '#c4dc7e' : '#e0b96a';
+export function HouseArt({ occupant }: { occupant: Coat | null }) {
   return (
     <svg viewBox="0 0 132 124" width="132" height="124" aria-hidden="true" focusable="false">
       <defs>
@@ -35,6 +39,13 @@ export function HouseArt({ occupant }: { occupant: 'tabby' | 'tuxedo' | 'ginger'
         <clipPath id="houseWalls">
           <path d="M14 52 L118 52 L118 120 L14 120 Z" />
         </clipPath>
+        <clipPath id="houseDoor">
+          <path d={HOUSE_DOOR} />
+        </clipPath>
+        <radialGradient id="houseShade" cx=".36" cy=".44" r=".66">
+          <stop stopColor="#24170f" stopOpacity=".06" />
+          <stop offset="1" stopColor="#24170f" stopOpacity=".7" />
+        </radialGradient>
       </defs>
       <ellipse cx="66" cy="120" rx="62" ry="5" fill="#392a24" opacity=".22" />
       {/* walls with planks */}
@@ -46,20 +57,18 @@ export function HouseArt({ occupant }: { occupant: 'tabby' | 'tuxedo' | 'ginger'
       </g>
       {/* heart-shaped door */}
       <path
-        d="M66 116 C50 104 38 94 38 80 C38 70 45 64 53 64 C59 64 63 67 66 72 C69 67 73 64 79 64 C87 64 94 70 94 80 C94 94 82 104 66 116 Z"
+        d={HOUSE_DOOR}
         fill="#24170f"
         stroke={LINE}
         strokeWidth="1.8"
       />
       <path d="M48 112 C56 108 76 108 84 112 L84 116 L48 116 Z" fill="#c88f9d" opacity=".85" />
       {occupant && (
-        <g className="house-eyes">
-          <ellipse cx="57" cy="88" rx="4.2" ry="3.4" fill={iris} />
-          <ellipse cx="75" cy="88" rx="4.2" ry="3.4" fill={iris} />
-          <ellipse cx="57" cy="88" rx="1.2" ry="3" fill="#120a07" />
-          <ellipse cx="75" cy="88" rx="1.2" ry="3" fill="#120a07" />
-          <circle cx="58.4" cy="86.6" r=".9" fill="#fff" />
-          <circle cx="76.4" cy="86.6" r=".9" fill="#fff" />
+        <g className="house-eyes" clipPath="url(#houseDoor)">
+          <g transform="translate(51 99) scale(.72)" opacity=".88">
+            <CatHead coat={occupant} id="house-cat" setPart={ignoreCatPart} resting />
+          </g>
+          <path d={HOUSE_DOOR} fill="url(#houseShade)" />
         </g>
       )}
       {/* roof with shingles */}
