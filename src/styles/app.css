@@ -669,6 +669,13 @@ textarea {
   display: block;
   overflow: visible;
 }
+.cat-figure {
+  isolation: isolate;
+}
+.cat-front {
+  /* Add the two layer weights at the overlap so the fur stays opaque. */
+  mix-blend-mode: plus-lighter;
+}
 /* only the painted cat takes taps — never the empty box around her */
 .cat svg g {
   pointer-events: visiblePainted;

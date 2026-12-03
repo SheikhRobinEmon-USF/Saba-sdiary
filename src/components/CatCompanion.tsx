@@ -2,26 +2,29 @@ import { forwardRef, useImperativeHandle, useRef } from 'react';
 import { applyPose, pawOutline, type Pose, type RigParts } from '../cats/catRig';
 import gingerBib from '../assets/cats/ginger-bib.webp';
 import gingerCoat from '../assets/cats/ginger-coat.webp';
+import gingerFront from '../assets/cats/ginger-front.webp';
 import tabbyBib from '../assets/cats/tabby-bib.webp';
 import tabbyCoat from '../assets/cats/tabby-coat.webp';
+import tabbyFront from '../assets/cats/tabby-front.webp';
 import tuxedoBib from '../assets/cats/tuxedo-bib.webp';
 import tuxedoCoat from '../assets/cats/tuxedo-coat.webp';
+import tuxedoFront from '../assets/cats/tuxedo-front.webp';
 import CatHead from './CatHead';
 
 export type Coat = 'tabby' | 'tuxedo' | 'ginger';
 
 const COATS = {
-  tabby: { fur: tabbyCoat, bib: tabbyBib, edge: '#3c291c', light: '#ffe3b4', rings: '#342219' },
-  tuxedo: { fur: tuxedoCoat, bib: tuxedoBib, edge: '#1e1712', light: '#dfbea0', rings: null },
-  ginger: { fur: gingerCoat, bib: gingerBib, edge: '#733e24', light: '#ffe5bf', rings: '#8c471f' },
+  tabby: { fur: tabbyCoat, bib: tabbyBib, front: tabbyFront, edge: '#3c291c', light: '#ffe3b4', rings: '#342219' },
+  tuxedo: { fur: tuxedoCoat, bib: tuxedoBib, front: tuxedoFront, edge: '#1e1712', light: '#dfbea0', rings: null },
+  ginger: { fur: gingerCoat, bib: gingerBib, front: gingerFront, edge: '#733e24', light: '#ffe5bf', rings: '#8c471f' },
 };
 
-const TORSO = 'M51 82 C57 72 66 68 80 67 C93 65 103 68 113 67 C124 65 134 65 145 69 C154 73 159 82 157 94 C154 107 149 117 137 118 C123 119 113 107 101 105 C90 103 83 109 70 112 C60 114 48 106 47 95 C47 90 49 86 51 82Z';
+const TORSO = 'M49 81 C56 70 66 66 80 65 C93 63 104 65 114 64 C125 63 135 64 145 69 C155 73 160 84 157 96 C154 109 149 117 136 118 C124 119 113 119 102 118 C90 118 79 117 68 115 C55 113 45 106 44 96 C44 90 46 85 49 81Z';
 const BIB = 'M141 71 C151 71 159 79 157 94 C154 107 149 116 140 118 C132 120 126 116 122 111 C127 107 129 100 132 95 C130 92 133 87 135 83 C137 80 141 76 141 71Z';
 const PAW = pawOutline((x, y) => `${x} ${y}`);
 
 export interface CatHandle {
-  apply(p: Pose): void;
+  apply(p: Pose, heading: number): void;
   svg(): SVGSVGElement | null;
   headElement(): SVGGElement | null;
 }
@@ -53,6 +56,8 @@ const CatCompanion = forwardRef<CatHandle, Props>(function CatCompanion({ coat, 
     const parts: RigParts = {
       root: g.root as SVGGElement,
       shadow: g.shadow as SVGGElement,
+      profile: g.profile as SVGGElement,
+      front: g.front as SVGGElement,
       body: g.body as SVGGElement,
       torso: g.torso as SVGGElement,
       head: g.head as SVGGElement,
@@ -71,9 +76,9 @@ const CatCompanion = forwardRef<CatHandle, Props>(function CatCompanion({ coat, 
       },
     };
     return {
-      apply: (p) => applyPose(parts, p),
+      apply: (p, heading) => applyPose(parts, p, heading),
       svg: () => svgRef.current,
-      headElement: () => parts.head,
+      headElement: () => parts.frontDominant ? g.frontHead as SVGGElement : parts.head,
     };
   }, [coat]);
 
@@ -169,29 +174,40 @@ const CatCompanion = forwardRef<CatHandle, Props>(function CatCompanion({ coat, 
           <mask id={`${id}-bib-mask`} mask-type="alpha">
             <path d={BIB} fill={paint('bib-fade')} />
           </mask>
+          <clipPath id={`${id}-torso-clip`}>
+            <path d={TORSO} />
+          </clipPath>
         </defs>
         <g ref={set('shadow')} className="cat-shadow">
           <ellipse cx="106" cy="139" rx="71" ry="11" fill={paint('shadow')} />
           <ellipse cx="109" cy="139" rx="57" ry="3.2" fill={paint('shadow')} opacity=".82" />
         </g>
-        <g ref={set('root')}>
-          <g ref={set('body')}>
-            {leg('hf')}
-            {leg('ff')}
-            <path ref={set('tailShape')} fill={paint('tail')} {...edge} />
-            <path ref={set('tailVolume')} fill={paint('round')} />
-            {c.rings && <path ref={set('tailRings')} fill="none" stroke={c.rings} strokeWidth="2.8" strokeLinecap="round" opacity=".19" />}
-            <path ref={set('tailFur')} fill="none" stroke={c.edge} strokeWidth=".62" strokeLinecap="round" opacity=".3" />
-            <g ref={set('torso')}>
-              <path d={TORSO} fill={paint('coat')} {...edge} />
-              <path d={BIB} fill={paint('bib')} mask={paint('bib-mask')} opacity={tuxedo ? 1 : 0.64} />
-              <path d={TORSO} fill={paint('torso-light')} />
-              <path d="M55 79q8-7 16-9m-11 7q8-6 16-7m8-2q7-1 13 0m21 0q10-2 19 0m-1 1q7 0 12 5"
-                fill="none" stroke={c.light} strokeWidth=".44" strokeLinecap="round" opacity=".29" />
+        <g ref={set('root')} className="cat-figure">
+          <g ref={set('profile')}>
+            <g ref={set('body')}>
+              {leg('hf')}
+              {leg('ff')}
+              <path ref={set('tailShape')} fill={paint('tail')} {...edge} />
+              <path ref={set('tailVolume')} fill={paint('round')} />
+              {c.rings && <path ref={set('tailRings')} fill="none" stroke={c.rings} strokeWidth="2.8" strokeLinecap="round" opacity=".19" />}
+              <path ref={set('tailFur')} fill="none" stroke={c.edge} strokeWidth=".62" strokeLinecap="round" opacity=".3" />
+              <g ref={set('torso')}>
+                <path d={TORSO} fill={paint('coat')} {...edge} />
+                <path d={BIB} fill={paint('bib')} mask={paint('bib-mask')} clipPath={paint('torso-clip')} opacity={tuxedo ? 1 : 0.64} />
+                <path d={TORSO} fill={paint('torso-light')} />
+                <path d="M54 79q8-8 17-10m-10 7q8-7 15-8m8-2q7-1 13 0m21 0q10-2 19 0m-1 1q7 0 12 5"
+                  fill="none" stroke={c.light} strokeWidth=".44" strokeLinecap="round" opacity=".29" />
+              </g>
+              {leg('hn')}
+              {leg('fn')}
+              <CatHead coat={coat} id={id} setPart={set} />
             </g>
-            {leg('hn')}
-            {leg('fn')}
-            <CatHead coat={coat} id={id} setPart={set} />
+          </g>
+          <g ref={set('front')} className="cat-front" visibility="hidden">
+            <image href={c.front} x="-32" y="25" width="64" height="114" preserveAspectRatio="none" />
+            <g ref={set('frontHead')} aria-hidden="true">
+              <rect x="-24" y="27" width="48" height="48" fill="none" pointerEvents="none" />
+            </g>
           </g>
         </g>
       </svg>

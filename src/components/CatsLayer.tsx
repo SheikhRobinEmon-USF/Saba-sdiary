@@ -164,12 +164,12 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
 
     const views: CatView[] = cats.map((cat, i) => ({
       persona: cat.persona,
-      apply: (p) => catRefs.current[i]?.apply(p),
-      place: (x, facing) => {
+      apply: (p, heading) => catRefs.current[i]?.apply(p, heading),
+      place: (x) => {
         const el = wrapRefs.current[i];
         if (!el) return;
         const { y, scale } = lane.current;
-        el.style.transform = `translate3d(${(x - FEET_X).toFixed(1)}px, ${(y - FEET_Y).toFixed(1)}px, 0) scale(${(facing * scale).toFixed(3)}, ${scale.toFixed(3)})`;
+        el.style.transform = `translate3d(${(x - FEET_X).toFixed(1)}px, ${(y - FEET_Y).toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
       },
       setAction: (name, awake) => {
         const el = wrapRefs.current[i]?.querySelector('button');

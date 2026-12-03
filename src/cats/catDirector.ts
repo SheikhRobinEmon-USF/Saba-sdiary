@@ -31,9 +31,10 @@ export type Persona = 'gentle' | 'sweet' | 'rascal';
 export interface CatView {
   /** temperament: the rascal is quicker, naughtier and never sits still for long */
   persona: Persona;
-  apply(p: Pose): void;
-  /** x = centre of the cat on the lane (layer px); facing in [-1, 1]. */
-  place(x: number, facing: number): void;
+  /** Heading runs from right (0), through forward (0.5), to left (1). */
+  apply(p: Pose, heading: number): void;
+  /** Centre of the cat on the lane, in layer pixels. */
+  place(x: number): void;
   setAction(name: string, awake: boolean): void;
   setHidden(hidden: boolean): void;
   /** Head position in client coordinates (for hearts and gaze). */
@@ -132,6 +133,7 @@ const key = (name: keyof typeof GALLERY, extra: Partial<Pose> = {}): Partial<Pos
 const TYPING_CALM_MS = 6000;
 const BOX_FLOOR = -7;
 const FULL_TURN = 2 * Math.PI;
+const TURN_MS = 550;
 const WALK_SPEED = 0.085;
 const RUN_SPEED = 0.19;
 const walkingSpeed = (c: Cat, run: boolean) => (run ? RUN_SPEED : WALK_SPEED) * (c.rascal ? 1.35 : 1);
@@ -144,8 +146,7 @@ class Cat {
   x: number;
   vx = 0;
   facing: 1 | -1;
-  facingVis: number;
-  facingVel = 0;
+  heading: number;
   steps: Step[] = [];
   cur: Step | null = null;
   t = 0;
@@ -184,7 +185,7 @@ class Cat {
     this.from = this.pose;
     this.x = x;
     this.facing = facing;
-    this.facingVis = facing;
+    this.heading = facing === 1 ? 0 : 1;
   }
   get awake(): boolean {
     return this.posture !== 'sleep';
@@ -565,10 +566,10 @@ export class CatDirector {
     const vmax = walkingSpeed(c, !!s.run) * lane.scale;
     const acc = (s.run ? 0.0009 : 0.0004) * lane.scale;
     if (Math.abs(dist) > 3 * lane.scale) c.facing = dist > 0 ? 1 : -1;
-    if (c.facingVis * c.facing < 0.82) {
+    if (c.heading !== (c.facing === 1 ? 0 : 1)) {
       c.vx = 0;
       c.gaitStrength = 0;
-      c.pose = { ...POSES.stand, bodyY: 2, headRot: -4, earNear: 6 };
+      c.pose = { ...POSES.stand };
       return false;
     }
 
@@ -619,11 +620,11 @@ export class CatDirector {
    */
   private render(c: Cat, dt: number, snap = false): void {
     const locomotion = c.cur?.kind === 'walk' && c.gaitStrength > 0 ? c.cur : null;
+    const targetHeading = c.facing === 1 ? 0 : 1;
     if (snap) {
       c.disp = { ...c.pose };
       c.vel = {};
-      c.facingVis = c.facing;
-      c.facingVel = 0;
+      c.heading = targetHeading;
     } else if (dt > 0) {
       const w = locomotion ? 34 : 15;
       const n = Math.ceil(dt / 12);
@@ -638,16 +639,32 @@ export class CatDirector {
           c.vel[k] = nv;
           c.disp[k] = x + nv * h;
         }
-        const fa = 17 * 17 * (c.facing - c.facingVis) - 2 * 17 * c.facingVel;
-        c.facingVel += fa * h;
-        c.facingVis += c.facingVel * h;
       }
+      c.heading += clamp(targetHeading - c.heading, -dt / TURN_MS, dt / TURN_MS);
     }
     if (locomotion) {
       applyGait(c.disp, locomotion.run ? RUN : WALK, c.walkPhase, c.gaitStrength);
       for (const k of GAIT_JOINTS) c.vel[k] = 0;
     }
     const p = { ...c.disp };
+    const turning = c.heading > 0 && c.heading < 1;
+    if (turning) {
+      const phase = targetHeading === 1 ? c.heading : 1 - c.heading;
+      const weight = Math.sin(Math.PI * phase);
+      p.headRot -= 3 * weight;
+      p.tail0 -= 12 * weight;
+      if (c.posture === 'stand' && c.cur?.kind !== 'slide') {
+        // The forepaw steps into the pivot, then the hind paw follows.
+        const reach = Math.sin(Math.PI * clamp(phase / 0.44, 0, 1));
+        const follow = Math.sin(Math.PI * clamp((phase - 0.58) / 0.42, 0, 1));
+        p.fnS -= 10 * reach;
+        p.fnE -= 18 * reach;
+        p.fnP += 20 * reach;
+        p.hnH -= 12 * follow;
+        p.hnK += 24 * follow;
+        p.hnP -= 10 * follow;
+      }
+    }
     c.breathT += dt;
     c.tailT += dt;
     const sleeping = c.posture === 'sleep' && c.pose.eye < 0.2;
@@ -678,7 +695,7 @@ export class CatDirector {
       gy = 0,
       gh = 0;
     const q = this.env.quill();
-    const h = !sleeping && c.pose.eye > 0.5 ? c.view.headPoint() : null;
+    const h = !turning && !sleeping && c.pose.eye > 0.5 ? c.view.headPoint() : null;
     if (h) {
       let target: { x: number; y: number } | null = null;
       if (c.watch !== null) target = this.world.fishPoint(c.watch);
@@ -687,7 +704,7 @@ export class CatDirector {
         target = { x: h.x + (this.yarn.x - c.x), y: h.y + 50 * lane.scale };
       } else if (q && q.active) target = q;
       if (target) {
-        const dx = (target.x - h.x) * Math.sign(c.facingVis || 1);
+        const dx = (target.x - h.x) * c.facing;
         const dy = target.y - h.y;
         const m = Math.hypot(dx, dy) || 1;
         gx = clamp((dx / m) * 1.2, -1, 1);
@@ -702,8 +719,8 @@ export class CatDirector {
     p.pupilX += c.gazeX;
     p.pupilY += c.gazeY;
     p.headRot += c.gazeHead * (locomotion ? 0.35 : 1);
-    c.view.apply(p);
-    c.view.place(c.x, Math.sign(c.facingVis || c.facing) * Math.max(0.22, Math.abs(c.facingVis)));
+    c.view.apply(p, c.heading);
+    c.view.place(c.x);
   }
 
   // --------------------------------------------------------- behaviour

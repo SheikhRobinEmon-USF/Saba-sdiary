@@ -152,6 +152,10 @@ export function smoothPath(pts: [number, number][]): string {
 export interface RigParts {
   root: SVGGElement;
   shadow: SVGGElement;
+  profile: SVGGElement;
+  front: SVGGElement;
+  heading?: number;
+  frontDominant?: boolean;
   body: SVGGElement;
   torso: SVGGElement;
   head: SVGGElement;
@@ -204,18 +208,50 @@ function limbOutline(front: boolean, elbow: number, length: number, pawAngle: nu
   return { outline: leg + foot, wristX, wristY };
 }
 
-/** Write a pose into the rig's SVG attributes. */
-export function applyPose(parts: RigParts, p: Pose): void {
-  parts.root.setAttribute('transform', `translate(${f(p.x)} ${f(p.y)})`);
+/** Write a pose, using the front view to carry the turn through centre. */
+export function applyPose(parts: RigParts, p: Pose, heading: number): void {
+  const direction = Math.cos(Math.PI * heading);
+  const away = Math.abs(direction);
+  const profileScale = Math.sign(direction) * (0.32 + 0.68 * away);
+  const lookAhead = Math.pow(1 - away, 0.65);
+  const headX = NECK.x + p.headX - 22 * lookAhead;
+  const headY = NECK.y + p.headY;
+  const headWidth = 1 + 0.63 * lookAhead;
+  const mix = Math.max(0, Math.min(1, (0.64 - away) / 0.37));
+  const front = mix * mix * (3 - 2 * mix);
+  if (parts.heading !== heading) {
+    parts.profile.setAttribute('transform', `translate(110 0) scale(${f(profileScale)} 1) translate(-110 0)`);
+    parts.profile.setAttribute('opacity', f(1 - front));
+    parts.profile.setAttribute('visibility', front === 1 ? 'hidden' : 'visible');
+    parts.front.setAttribute('opacity', f(front));
+    parts.front.setAttribute('visibility', front === 0 ? 'hidden' : 'visible');
+    parts.frontDominant = front > 0.5;
+    parts.heading = heading;
+  }
+  if (front > 0) {
+    // Align both noses through the dissolve, while keeping the front pose grounded.
+    const tilt = p.headRot * Math.PI / 180;
+    const pitch = p.bodyRot * Math.PI / 180;
+    const noseX = (headX + 31 * headWidth * Math.cos(tilt) + 6 * Math.sin(tilt) - HIP.x) * p.bodySX;
+    const noseY = headY + 31 * headWidth * Math.sin(tilt) - 6 * Math.cos(tilt) - HIP.y;
+    const x = HIP.x + noseX * Math.cos(pitch) - noseY * Math.sin(pitch);
+    const y = HIP.y + p.bodyY + noseX * Math.sin(pitch) + noseY * Math.cos(pitch);
+    const heightScale = Math.max(0.65, Math.min(1.2, (139 - y) / (139 - 67)));
+    const align = Math.max(0, Math.min(1, (away - 0.24) / 0.20));
+    const centre = 110 + direction * (13 + 69 * away) * (1 - align) + profileScale * (x - 110) * align;
+    parts.front.setAttribute('transform', `translate(${f(centre)} ${f(139 * (1 - heightScale))}) scale(${f(1 - 0.08 * away)} ${f(heightScale)}) rotate(${f(-5 * direction)} 0 139)`);
+  }
+  const offsetX = f(p.x * profileScale);
+  parts.root.setAttribute('transform', `translate(${offsetX} ${f(p.y)})`);
   const height = Math.max(0, -p.y - 1);
-  parts.shadow.setAttribute('transform', `translate(${f(p.x)} 0)`);
+  parts.shadow.setAttribute('transform', `translate(${offsetX} 0)`);
   parts.shadow.setAttribute('opacity', f(1 / (1 + height * 0.027)));
   parts.body.setAttribute(
     'transform',
     `translate(0 ${f(p.bodyY)}) rotate(${f(p.bodyRot)} ${HIP.x} ${HIP.y}) translate(${HIP.x} ${HIP.y}) scale(${f(p.bodySX)} 1) translate(${-HIP.x} ${-HIP.y})`,
   );
   parts.torso.setAttribute('transform', `translate(0 110) scale(1 ${f(p.bodySY)}) translate(0 -110)`);
-  parts.head.setAttribute('transform', `translate(${f(NECK.x + p.headX)} ${f(NECK.y + p.headY)}) rotate(${f(p.headRot)})`);
+  parts.head.setAttribute('transform', `translate(${f(headX)} ${f(headY)}) rotate(${f(p.headRot)}) scale(${f(headWidth)} 1)`);
   parts.earFar.setAttribute('transform', `rotate(${f(p.earFar)} 8 -30)`);
   parts.earNear.setAttribute('transform', `rotate(${f(p.earNear)} 33 -30)`);
   const eye = Math.max(0.04, Math.min(1, p.eye));
