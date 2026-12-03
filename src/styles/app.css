@@ -655,6 +655,7 @@ textarea {
   will-change: transform;
 }
 .cat {
+  position: relative;
   display: block;
   width: 220px;
   height: 150px;
@@ -665,23 +666,20 @@ textarea {
   pointer-events: none;
   -webkit-tap-highlight-color: transparent;
 }
-.cat svg {
+.cat-surface,
+.cat .cat-shadow,
+.cat-hit {
+  position: absolute;
   display: block;
   overflow: visible;
-}
-.cat-figure {
-  isolation: isolate;
-}
-.cat-front {
-  /* Add the two layer weights at the overlap so the fur stays opaque. */
-  mix-blend-mode: plus-lighter;
-}
-/* only the painted cat takes taps — never the empty box around her */
-.cat svg g {
-  pointer-events: visiblePainted;
-}
-.cat .cat-shadow {
   pointer-events: none;
+}
+.cat .cat-shadow,
+.cat-hit {
+  inset: 0;
+}
+.cat-hit-shape {
+  pointer-events: visiblePainted;
 }
 .cat:focus-visible {
   outline: 2px solid var(--focus);
@@ -739,7 +737,7 @@ textarea {
 .cat-wrap.is-hidden {
   opacity: 0;
 }
-.cat-wrap.is-hidden .cat svg g {
+.cat-wrap.is-hidden .cat-hit-shape {
   pointer-events: none;
 }
 
