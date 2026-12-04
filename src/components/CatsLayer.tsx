@@ -23,6 +23,7 @@ const FEET_X = 110;
 const FEET_Y = 140;
 /** toys keep the same proportion to the cats, whatever size the cats are drawn */
 const TOY = 0.82;
+const MAX_CAT_BACKING_SCALE = 5;
 
 type ToyName = 'house' | 'boxBack' | 'boxFront' | 'bowl' | 'yarn' | 'aquarium';
 
@@ -82,6 +83,12 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
     const spread = (a: number, b: number, from: number, to: number) =>
       cats.map((_, i) => a + (b - a) * (cats.length === 1 ? 0.5 : from + ((to - from) * i) / (cats.length - 1)));
     const setZone = (px: number) => document.documentElement.style.setProperty('--cat-zone', `${Math.round(px)}px`);
+    let deviceScale = window.devicePixelRatio;
+    const resizeCanvases = () => {
+      deviceScale = window.devicePixelRatio;
+      const scale = Math.min(MAX_CAT_BACKING_SCALE, Math.max(1, lane.current.scale * deviceScale));
+      for (const cat of catRefs.current) cat?.resize(scale);
+    };
     const measure = () => {
       const L = layer.getBoundingClientRect();
       const tb = document.querySelector('.toolbar')?.getBoundingClientRect();
@@ -152,6 +159,7 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
         };
       }
       lane.current = next;
+      resizeCanvases();
       // keep the writing above the cats: the page's scroll area stops at their heads
       setZone(Math.max(0, sheet.bottom - L.top - (next.y - 100 * next.scale)));
       placeToy('house', next.house);
@@ -162,14 +170,20 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
     };
     measure();
 
+    const placements = cats.map(() => '');
     const views: CatView[] = cats.map((cat, i) => ({
       persona: cat.persona,
       apply: (p, heading) => catRefs.current[i]?.apply(p, heading),
       place: (x) => {
+        if (deviceScale !== window.devicePixelRatio) resizeCanvases();
         const el = wrapRefs.current[i];
         if (!el) return;
         const { y, scale } = lane.current;
-        el.style.transform = `translate3d(${(x - FEET_X).toFixed(1)}px, ${(y - FEET_Y).toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+        const transform = `translate3d(${x - FEET_X}px, ${y - FEET_Y}px, 0) scale(${scale})`;
+        if (placements[i] !== transform) {
+          placements[i] = transform;
+          el.style.transform = transform;
+        }
       },
       setAction: (name, awake) => {
         const el = wrapRefs.current[i]?.querySelector('button');
@@ -282,7 +296,18 @@ const CatsLayer = forwardRef<CatsLayerHandle, Props>(function CatsLayer({ reduce
     ro.observe(layer);
     const tb = document.querySelector('.toolbar');
     if (tb) ro.observe(tb);
+
+    // Page zoom or a move to another display can change DPR without changing the lane.
+    let density = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    const refreshDensity = () => {
+      density.removeEventListener('change', refreshDensity);
+      density = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      density.addEventListener('change', refreshDensity);
+      resizeCanvases();
+    };
+    density.addEventListener('change', refreshDensity);
     return () => {
+      density.removeEventListener('change', refreshDensity);
       ro.disconnect();
       cancelAnimationFrame(raf);
       d.stop();

@@ -6,6 +6,7 @@ export type { Coat } from '../cats/catSurface';
 
 export interface CatHandle {
   apply(p: Pose, heading: number): void;
+  resize(scale: number): void;
   headElement(): SVGGElement | null;
 }
 
@@ -27,10 +28,12 @@ const CatCompanion = forwardRef<CatHandle, Props>(function CatCompanion({ coat, 
   const head = useRef<SVGGElement>(null);
   const shadow = useRef<SVGGElement>(null);
   const surface = useRef<CatSurface | null>(null);
+  const backingScale = useRef(1);
 
   useLayoutEffect(() => {
     if (!canvas.current || !backup.current) return;
     const next = new CatSurface(canvas.current, backup.current, coat);
+    next.resize(backingScale.current);
     surface.current = next;
     return () => {
       next.dispose();
@@ -46,6 +49,10 @@ const CatCompanion = forwardRef<CatHandle, Props>(function CatCompanion({ coat, 
       hit.current?.setAttribute('transform', frame.transform);
       head.current?.setAttribute('transform', `translate(${frame.head.join(' ')})`);
       shadow.current?.setAttribute('opacity', (1 / (1 + Math.max(0, -p.y) / 28)).toFixed(2));
+    },
+    resize(scale) {
+      backingScale.current = scale;
+      surface.current?.resize(scale);
     },
     headElement: () => head.current,
   }), []);
@@ -65,8 +72,8 @@ const CatCompanion = forwardRef<CatHandle, Props>(function CatCompanion({ coat, 
           <ellipse cx="110" cy="138" rx="51" ry="2.8" fill={`url(#${id}-shadow)`} />
         </g>
       </svg>
-      <canvas ref={canvas} className="cat-surface" width={CAT_VIEW.width * 2} height={CAT_VIEW.height * 2} style={canvasStyle} aria-hidden="true" />
-      <canvas ref={backup} className="cat-surface" width={CAT_VIEW.width * 2} height={CAT_VIEW.height * 2} style={canvasStyle} aria-hidden="true" />
+      <canvas ref={canvas} className="cat-surface" width={CAT_VIEW.width} height={CAT_VIEW.height} style={canvasStyle} aria-hidden="true" />
+      <canvas ref={backup} className="cat-surface" width={CAT_VIEW.width} height={CAT_VIEW.height} style={canvasStyle} aria-hidden="true" />
       <svg className="cat-hit" viewBox="0 0 220 150" width="220" height="150" aria-hidden="true">
         <path className="cat-hit-shape" ref={hit} fill="transparent" />
         <g ref={head}><rect x="-12" y="-12" width="24" height="24" fill="none" /></g>
